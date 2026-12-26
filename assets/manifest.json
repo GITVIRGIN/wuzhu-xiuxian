@@ -1,0 +1,264 @@
+{
+  "project": "wuzhu-xiuxian",
+  "generator": "google-nano-banana",
+  "tool": "antigravity-image-generator",
+  "generatedAt": "2026-12-26T07:11:24.252Z",
+  "assetCount": 24,
+  "missingKeys": [],
+  "avatarCount": 8,
+  "items": {
+    "map-jiuzhou": {
+      "key": "map-jiuzhou",
+      "category": "map",
+      "rawPath": "assets/raw-google/map-jiuzhou.jpg",
+      "outPath": "assets/map/map-jiuzhou.webp",
+      "outBytes": 249594,
+      "width": 1280,
+      "height": 720
+    },
+    "scene-market": {
+      "key": "scene-market",
+      "category": "scenes",
+      "rawPath": "assets/raw-google/scene-market.jpg",
+      "outPath": "assets/scenes/scene-market.webp",
+      "outBytes": 157820,
+      "width": 960,
+      "height": 540
+    },
+    "scene-ruin": {
+      "key": "scene-ruin",
+      "category": "scenes",
+      "rawPath": "assets/raw-google/scene-ruin.jpg",
+      "outPath": "assets/scenes/scene-ruin.webp",
+      "outBytes": 126962,
+      "width": 960,
+      "height": 540
+    },
+    "scene-tribulation": {
+      "key": "scene-tribulation",
+      "category": "scenes",
+      "rawPath": "assets/raw-google/scene-tribulation.jpg",
+      "outPath": "assets/scenes/scene-tribulation.webp",
+      "outBytes": 150412,
+      "width": 960,
+      "height": 540
+    },
+    "pc-male": {
+      "key": "pc-male",
+      "category": "portraits",
+      "rawPath": "assets/raw-google/pc-male.jpg",
+      "outPath": "assets/portraits/pc-male.webp",
+      "outBytes": 54240,
+      "width": 600,
+      "height": 800,
+      "avatarPath": "assets/avatars/pc-male.webp",
+      "avatarBytes": 8710
+    },
+    "pc-female": {
+      "key": "pc-female",
+      "category": "portraits",
+      "rawPath": "assets/raw-google/pc-female.jpg",
+      "outPath": "assets/portraits/pc-female.webp",
+      "outBytes": 48050,
+      "width": 600,
+      "height": 800,
+      "avatarPath": "assets/avatars/pc-female.webp",
+      "avatarBytes": 10220
+    },
+    "npc-shopkeeper": {
+      "key": "npc-shopkeeper",
+      "category": "portraits",
+      "rawPath": "assets/raw-google/npc-shopkeeper.jpg",
+      "outPath": "assets/portraits/npc-shopkeeper.webp",
+      "outBytes": 57930,
+      "width": 600,
+      "height": 800,
+      "avatarPath": "assets/avatars/npc-shopkeeper.webp",
+      "avatarBytes": 12212
+    },
+    "npc-tiansoldier": {
+      "key": "npc-tiansoldier",
+      "category": "portraits",
+      "rawPath": "assets/raw-google/npc-tiansoldier.jpg",
+      "outPath": "assets/portraits/npc-tiansoldier.webp",
+      "outBytes": 75096,
+      "width": 600,
+      "height": 800,
+      "avatarPath": "assets/avatars/npc-tiansoldier.webp",
+      "avatarBytes": 19242
+    },
+    "npc-kunlun": {
+      "key": "npc-kunlun",
+      "category": "portraits",
+      "rawPath": "assets/raw-google/npc-kunlun.jpg",
+      "outPath": "assets/portraits/npc-kunlun.webp",
+      "outBytes": 60612,
+      "width": 600,
+      "height": 800,
+      "avatarPath": "assets/avatars/npc-kunlun.webp",
+      "avatarBytes": 9820
+    },
+    "npc-heishan": {
+      "key": "npc-heishan",
+      "category": "portraits",
+      "rawPath": "assets/raw-google/npc-heishan.jpg",
+      "outPath": "assets/portraits/npc-heishan.webp",
+      "outBytes": 47302,
+      "width": 600,
+      "height": 800,
+      "avatarPath": "assets/avatars/npc-heishan.webp",
+      "avatarBytes": 8558
+    },
+    "npc-fox": {
+      "key": "npc-fox",
+      "category": "portraits",
+      "rawPath": "assets/raw-google/npc-fox.jpg",
+      "outPath": "assets/portraits/npc-fox.webp",
+      "outBytes": 75916,
+      "width": 600,
+      "height": 800,
+      "avatarPath": "assets/avatars/npc-fox.webp",
+      "avatarBytes": 16430
+    },
+    "npc-ghost": {
+      "key": "npc-ghost",
+      "category": "portraits",
+      "rawPath": "assets/raw-google/npc-ghost.jpg",
+      "outPath": "assets/portraits/npc-ghost.webp",
+      "outBytes": 63154,
+      "width": 600,
+      "height": 800,
+      "avatarPath": "assets/avatars/npc-ghost.webp",
+      "avatarBytes": 11630
+    },
+    "item-xuanlu-shard": {
+      "key": "item-xuanlu-shard",
+      "category": "items",
+      "rawPath": "assets/raw-google/item-xuanlu-shard.jpg",
+      "outPath": "assets/items/item-xuanlu-shard.webp",
+      "outBytes": 9416,
+      "width": 384,
+      "height": 384
+    },
+    "item-jianzhengbu": {
+      "key": "item-jianzhengbu",
+      "category": "items",
+      "rawPath": "assets/raw-google/item-jianzhengbu.jpg",
+      "outPath": "assets/items/item-jianzhengbu.webp",
+      "outBytes": 15896,
+      "width": 384,
+      "height": 384
+    },
+    "item-leiyin": {
+      "key": "item-leiyin",
+      "category": "items",
+      "rawPath": "assets/raw-google/item-leiyin.jpg",
+      "outPath": "assets/items/item-leiyin.webp",
+      "outBytes": 15386,
+      "width": 384,
+      "height": 384
+    },
+    "item-shuiqi": {
+      "key": "item-shuiqi",
+      "category": "items",
+      "rawPath": "assets/raw-google/item-shuiqi.jpg",
+      "outPath": "assets/items/item-shuiqi.webp",
+      "outBytes": 9254,
+      "width": 384,
+      "height": 384
+    },
+    "item-zhijia": {
+      "key": "item-zhijia",
+      "category": "items",
+      "rawPath": "assets/raw-google/item-zhijia.jpg",
+      "outPath": "assets/items/item-zhijia.webp",
+      "outBytes": 16138,
+      "width": 384,
+      "height": 384
+    },
+    "item-pill-pojing": {
+      "key": "item-pill-pojing",
+      "category": "items",
+      "rawPath": "assets/raw-google/item-pill-pojing.jpg",
+      "outPath": "assets/items/item-pill-pojing.webp",
+      "outBytes": 7926,
+      "width": 384,
+      "height": 384
+    },
+    "item-sword-chijin": {
+      "key": "item-sword-chijin",
+      "category": "items",
+      "rawPath": "assets/raw-google/item-sword-chijin.jpg",
+      "outPath": "assets/items/item-sword-chijin.webp",
+      "outBytes": 10940,
+      "width": 384,
+      "height": 384
+    },
+    "item-incense": {
+      "key": "item-incense",
+      "category": "items",
+      "rawPath": "assets/raw-google/item-incense.jpg",
+      "outPath": "assets/items/item-incense.webp",
+      "outBytes": 12566,
+      "width": 384,
+      "height": 384
+    },
+    "scene-cave": {
+      "key": "scene-cave",
+      "category": "scenes",
+      "generator": "jimeng-seedream-5.5",
+      "canvasId": "ac23831f-b979-42ae-aef7-a3fb17ff898d",
+      "nodeId": "node_5d32ad2ed3",
+      "submitId": "b38abd0d-cf05-49c4-9ee4-5cd3b047584d",
+      "resourceId": "bcf0e314-4224-4124-a456-04e616f44f9f",
+      "maxCredits": 4,
+      "outPath": "assets/scenes/scene-cave.webp",
+      "outBytes": 132694,
+      "width": 960,
+      "height": 540
+    },
+    "scene-auction": {
+      "key": "scene-auction",
+      "category": "scenes",
+      "generator": "jimeng-seedream-5.5",
+      "canvasId": "ac23831f-b979-42ae-aef7-a3fb17ff898d",
+      "nodeId": "node_524g5f47g0",
+      "submitId": "1e49d85c-ed97-4a2c-868b-f4a5d2c95ad1",
+      "resourceId": "256fded5-c9e4-495d-a1ec-4f33de6503fe",
+      "maxCredits": 4,
+      "outPath": "assets/scenes/scene-auction.webp",
+      "outBytes": 123152,
+      "width": 960,
+      "height": 540
+    },
+    "item-herb": {
+      "key": "item-herb",
+      "category": "items",
+      "generator": "jimeng-seedream-5.5",
+      "canvasId": "ac23831f-b979-42ae-aef7-a3fb17ff898d",
+      "nodeId": "node_wyejfp3dhr",
+      "submitId": "acbd73d2-32a6-4319-8f02-e417a20abeef",
+      "resourceId": "937336ce-688b-4bc8-aa3c-438039f9d927",
+      "maxCredits": 4,
+      "outPath": "assets/items/item-herb.webp",
+      "outBytes": 35220,
+      "width": 384,
+      "height": 384
+    },
+    "item-dossier": {
+      "key": "item-dossier",
+      "category": "items",
+      "generator": "jimeng-seedream-5.5",
+      "canvasId": "ac23831f-b979-42ae-aef7-a3fb17ff898d",
+      "nodeId": "node_t2f5x1wjqg",
+      "submitId": "2dd3fcdd-7aed-4d27-9b58-a45f9b00d929",
+      "resourceId": "b3e051bb-ba56-478b-baaf-89515f5b130e",
+      "maxCredits": 4,
+      "outPath": "assets/items/item-dossier.webp",
+      "outBytes": 20706,
+      "width": 384,
+      "height": 384
+    }
+  },
+  "updatedAt": "2026-12-26T07:58:12.403Z"
+}
