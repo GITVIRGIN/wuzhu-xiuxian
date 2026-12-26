@@ -4385,3 +4385,168 @@ img {
   color: var(--cinnabar);
   font-weight: 700;
 }
+
+/* ---------- V23: Innate Fate Lineages, Lock & Supreme Synergy ---------- */
+
+.fate-slot.locked {
+  border-color: var(--ink) !important;
+  outline: 1px solid var(--ink);
+  outline-offset: -3px;
+}
+
+.fate-slot-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.fate-lock-btn {
+  padding: 1px 6px;
+  font-size: 10px;
+  line-height: 16px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.fate-lock-btn.active {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+
+.fate-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 2px 0 3px;
+}
+
+.fate-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.fate-lineage-tag {
+  font-size: 10px;
+  line-height: 14px;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+}
+
+.fate-syn-box {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.fate-syn-card {
+  padding: 6px 8px;
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--primary);
+}
+
+.fate-syn-card.supreme {
+  border-left-width: 4px;
+  background: rgba(179, 58, 43, 0.055);
+  border-color: rgba(179, 58, 43, 0.35);
+}
+
+.fate-syn-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.fate-syn-name {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.fate-syn-badge {
+  font-size: 10px;
+  line-height: 15px;
+  padding: 0 5px;
+  border: 1px solid var(--primary);
+  color: var(--primary);
+  white-space: nowrap;
+}
+
+.fate-syn-badge.supreme {
+  background: var(--cinnabar);
+  border-color: var(--cinnabar);
+  color: var(--paper);
+  font-weight: 700;
+}
+
+.fate-syn-desc {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-2);
+  margin-top: 2px;
+}
+
+.fate-guide-panel {
+  margin-top: 8px;
+  padding: 7px 9px;
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.fate-guide-row {
+  padding-bottom: 4px;
+  border-bottom: 1px dashed var(--line);
+}
+
+.fate-guide-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.char-fate-box {
+  margin: 10px 0 4px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.fate-char-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.fate-char-pill {
+  font-size: 11px;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  background: var(--paper-2);
+}
+
+.fate-char-pill.rarity-red { color: var(--rarity-red); border-color: var(--rarity-red); font-weight: 700; }
+.fate-char-pill.rarity-orange { color: var(--rarity-orange); border-color: var(--rarity-orange); }
+.fate-char-pill.rarity-purple { color: var(--rarity-purple); border-color: var(--rarity-purple); }
+.fate-char-pill.rarity-blue { color: var(--rarity-blue); border-color: var(--rarity-blue); }
+.fate-char-pill.rarity-green { color: var(--rarity-green); border-color: var(--rarity-green); }
+
+.combat-synergy-chip.fatesyn {
+  border-color: #7A5AA6;
+  color: #7A5AA6;
+  font-weight: 700;
+}

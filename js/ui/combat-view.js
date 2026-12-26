@@ -65,6 +65,12 @@ function synergyRowHtml(session) {
   if (paper > 0) {
     list.push(`<span class="combat-synergy-chip">纸兵×${paper}</span>`);
   }
+  const fateSynNames = session && session.gearTraits && Array.isArray(session.gearTraits.fateSynNames)
+    ? session.gearTraits.fateSynNames
+    : [];
+  for (const fn of fateSynNames) {
+    list.push(`<span class="combat-synergy-chip fatesyn" data-testid="combat-fate-syn-chip">${esc(fn)}</span>`);
+  }
   const setNames = session && session.gearTraits && Array.isArray(session.gearTraits.setNames)
     ? session.gearTraits.setNames
     : [];

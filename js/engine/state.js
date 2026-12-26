@@ -5,6 +5,8 @@ import {
   SECTS,
   ORIGINS,
   INNATE_FATES,
+  FATE_LINEAGES,
+  FATE_SYNERGIES,
   BREAKTHROUGH_FATES,
   PORTRAIT_PATHS,
   AVATAR_PATHS,
@@ -76,36 +78,193 @@ function rollRarity(rng) {
   return 'green';
 }
 
-export function rollInnateFates(count = 3, rng = Math.random) {
-  const picked = [];
-  const used = new Set();
+export function rollInnateFates(count = 3, rng = Math.random, lockedFates = []) {
   const total = Math.max(0, Math.floor(count));
-  let guard = 0;
+  const result = new Array(total).fill(null);
+  const used = new Set();
 
-  while (picked.length < total && guard < total * 12 + 20) {
-    guard += 1;
-    const rarity = rollRarity(rng);
-    const pool = INNATE_FATES.filter((fate) => fate.rarity === rarity && !used.has(fate.id));
-    const fallback = pool.length > 0
-      ? pool
-      : INNATE_FATES.filter((fate) => !used.has(fate.id));
-    if (fallback.length === 0) break;
-    const fate = fallback[Math.floor(rng() * fallback.length)];
-    used.add(fate.id);
-    picked.push(fate);
-  }
-
-  if (picked.length < total) {
-    for (const fate of INNATE_FATES) {
-      if (picked.length >= total) break;
-      if (!used.has(fate.id)) {
+  if (Array.isArray(lockedFates)) {
+    for (let i = 0; i < total; i += 1) {
+      const entry = lockedFates[i];
+      const fate = entry && typeof entry === 'object' ? getFateById(entry.id) || entry : getFateById(entry);
+      if (fate && fate.id && !used.has(fate.id)) {
+        result[i] = fate;
         used.add(fate.id);
-        picked.push(fate);
       }
     }
   }
 
-  return picked;
+  for (let i = 0; i < total; i += 1) {
+    if (result[i]) continue;
+    let picked = null;
+    let guard = 0;
+    while (!picked && guard < 24) {
+      guard += 1;
+      const rarity = rollRarity(rng);
+      const pool = INNATE_FATES.filter((fate) => fate.rarity === rarity && !used.has(fate.id));
+      const fallback = pool.length > 0
+        ? pool
+        : INNATE_FATES.filter((fate) => !used.has(fate.id));
+      if (fallback.length === 0) break;
+      picked = fallback[Math.floor(rng() * fallback.length)];
+    }
+    if (!picked) {
+      picked = INNATE_FATES.find((fate) => !used.has(fate.id)) || null;
+    }
+    if (picked) {
+      used.add(picked.id);
+      result[i] = picked;
+    }
+  }
+
+  return result.filter(Boolean);
+}
+
+const FATE_RARITY_RANK = { green: 1, blue: 2, purple: 3, orange: 4, red: 5 };
+
+export function computeInnateFateSynergies(stateOrFates) {
+  let raw = [];
+  if (Array.isArray(stateOrFates)) {
+    raw = stateOrFates;
+  } else if (stateOrFates && stateOrFates.player && Array.isArray(stateOrFates.player.innateFates)) {
+    raw = stateOrFates.player.innateFates;
+  }
+  const fates = [];
+  const seen = new Set();
+  for (const entry of raw) {
+    const id = entry && typeof entry === 'object' ? entry.id : entry;
+    const f = getFateById(id) || (entry && typeof entry === 'object' ? entry : null);
+    if (f && f.id && !seen.has(f.id)) {
+      seen.add(f.id);
+      fates.push(f);
+    }
+  }
+
+  const activeList = [];
+  const combinedStats = {};
+  const combinedCombatMods = {};
+  const startRootBonus = {};
+  let startAllRoots = 0;
+  let startMoney = 0;
+
+  const mergeStats = (src) => {
+    if (!src || typeof src !== 'object') return;
+    for (const [k, v] of Object.entries(src)) {
+      if (typeof v === 'number') {
+        if (k === 'expMul' || k === 'lootMul' || k === 'affinityMul') {
+          combinedStats[k] = (combinedStats[k] || 1) * v;
+        } else {
+          combinedStats[k] = (Number(combinedStats[k]) || 0) + v;
+        }
+      } else if (v === true) {
+        combinedStats[k] = true;
+      }
+    }
+  };
+  const mergeCombat = (src) => {
+    if (!src || typeof src !== 'object') return;
+    for (const [k, v] of Object.entries(src)) {
+      if (typeof v === 'number') {
+        combinedCombatMods[k] = (Number(combinedCombatMods[k]) || 0) + v;
+      } else if (v === true) {
+        combinedCombatMods[k] = true;
+      }
+    }
+  };
+  const applyStart = (tierObj) => {
+    if (!tierObj) return;
+    if (tierObj.startAllRoots) startAllRoots += Number(tierObj.startAllRoots) || 0;
+    if (tierObj.startMoney) startMoney += Number(tierObj.startMoney) || 0;
+    if (tierObj.startRootBonus && typeof tierObj.startRootBonus === 'object') {
+      for (const [rid, val] of Object.entries(tierObj.startRootBonus)) {
+        startRootBonus[rid] = (startRootBonus[rid] || 0) + Number(val || 0);
+      }
+    }
+  };
+
+  let hasSupreme = false;
+  for (const syn of FATE_SYNERGIES) {
+    const matched = fates.filter((f) => Array.isArray(f.tags) && f.tags.includes(syn.lineage));
+    const count = matched.length;
+    if (count < 2) continue;
+    const ranks = matched.map((f) => FATE_RARITY_RANK[f.rarity] || 1);
+    const reds = ranks.filter((r) => r >= 5).length;
+    const oranges = ranks.filter((r) => r === 4).length;
+    const purplesOrAbove = ranks.filter((r) => r >= 3).length;
+    const isSupreme = count >= 3 && purplesOrAbove >= 3 && ((reds >= 1 && oranges >= 1) || reds >= 2);
+    const tier = isSupreme ? 'supreme' : (count >= 3 ? 'tier3' : 'tier2');
+    const obj = syn[tier];
+    if (!obj) continue;
+    if (isSupreme) hasSupreme = true;
+    mergeStats(obj.stats);
+    mergeCombat(obj.combat);
+    applyStart(obj);
+    const lMeta = FATE_LINEAGES.find((l) => l.id === syn.lineage);
+    activeList.push({
+      id: syn.id,
+      lineage: syn.lineage,
+      lineageName: lMeta ? lMeta.name : syn.lineage,
+      color: syn.color,
+      tier,
+      tierLabel: isSupreme ? '超级联动' : (count >= 3 ? '大成' : '小成'),
+      name: obj.name,
+      desc: obj.desc,
+      count,
+    });
+  }
+
+  // Cross-lineage rarity synergies
+  const allRanks = fates.map((f) => FATE_RARITY_RANK[f.rarity] || 1);
+  const redCount = allRanks.filter((r) => r >= 5).length;
+  const orangeCount = allRanks.filter((r) => r === 4).length;
+  const purpleUpCount = allRanks.filter((r) => r >= 3).length;
+
+  if (fates.length >= 3 && redCount >= 3) {
+    const triRed = {
+      id: 'rarity_triple_red',
+      lineage: 'rarity',
+      lineageName: '三红',
+      color: '#B33A2B',
+      tier: 'supreme',
+      tierLabel: '超级联动',
+      name: '三红逆天命',
+      desc: '六灵根各+12、气血/灵力/攻击/防御各+22%、修炼×1.3、战利×1.25、开局护盾+18%',
+      count: 3,
+      startAllRoots: 12,
+      stats: { hpPct: 0.22, mpPct: 0.22, atkPct: 0.22, defPct: 0.22, expMul: 1.3, lootMul: 1.25 },
+      combat: { startShieldPct: 0.18 },
+    };
+    mergeStats(triRed.stats);
+    mergeCombat(triRed.combat);
+    applyStart(triRed);
+    activeList.push(triRed);
+  } else if (fates.length >= 3 && !hasSupreme && purpleUpCount >= 3 && (redCount >= 1 && (orangeCount >= 1 || redCount >= 2))) {
+    const triad = {
+      id: 'rarity_rop_triad',
+      lineage: 'rarity',
+      lineageName: '三才',
+      color: '#B36A2B',
+      tier: 'tier3',
+      tierLabel: '大成',
+      name: '三才聚命 · 红橙紫',
+      desc: '六灵根各+8、气血/灵力/攻击/防御各+14%、修炼×1.18、神通绝技伤+16%',
+      count: 3,
+      startAllRoots: 8,
+      stats: { hpPct: 0.14, mpPct: 0.14, atkPct: 0.14, defPct: 0.14, expMul: 1.18 },
+      combat: { skillDmgPct: 0.16 },
+    };
+    mergeStats(triad.stats);
+    mergeCombat(triad.combat);
+    applyStart(triad);
+    activeList.push(triad);
+  }
+
+  activeList.sort((a, b) => {
+    const order = { supreme: 0, tier3: 1, tier2: 2 };
+    return (order[a.tier] ?? 9) - (order[b.tier] ?? 9);
+  });
+
+  return { activeList, combinedStats, combinedCombatMods, startRootBonus, startAllRoots, startMoney };
 }
 
 function getOrigin(originId) {
@@ -208,6 +367,17 @@ export function createNewGame({
     debt += Number(effects.debt || 0);
     karma += Number(effects.karma || 0);
   }
+
+  const fateSyn = computeInnateFateSynergies(chosenFates);
+  if (fateSyn.startAllRoots) {
+    for (const root of ROOTS) roots[root.id] += fateSyn.startAllRoots;
+  }
+  if (fateSyn.startRootBonus) {
+    for (const [rid, val] of Object.entries(fateSyn.startRootBonus)) {
+      if (roots[rid] !== undefined) roots[rid] += Number(val || 0);
+    }
+  }
+  money += Number(fateSyn.startMoney || 0);
 
   const inventory = (origin.startItems || []).map((item) => ({
     id: item.id,
@@ -1011,6 +1181,10 @@ export function computeDerivedStats(state) {
     const fate = getFateById(fateId);
     if (fate) addEffectStats(bucket, fate.effects);
   }
+  const fateSyn = computeInnateFateSynergies(player.innateFates || []);
+  if (fateSyn && fateSyn.combinedStats) {
+    addEffectStats(bucket, fateSyn.combinedStats);
+  }
 
   for (const fateId of player.breakthroughFates || []) {
     const fate = BREAKTHROUGH_FATES.find((item) => item.id === fateId);
@@ -1022,9 +1196,11 @@ export function computeDerivedStats(state) {
   if (debt >= 3) {
     const layers = debt - 2;
     const critGain = Math.min(0.08, layers * 0.02);
-    if (gearSets && gearSets.combinedStats && gearSets.combinedStats.ignoreDebtDefPenalty) {
+    const ignoreDef = (gearSets && gearSets.combinedStats && gearSets.combinedStats.ignoreDebtDefPenalty)
+      || (fateSyn && fateSyn.combinedStats && fateSyn.combinedStats.ignoreDebtDefPenalty);
+    if (ignoreDef) {
       bucket.crit += critGain;
-      debtPenaltyNote = `黑山见证护体：债印${debt}层已抵消降防，保留暴击+${Math.round(critGain * 100)}%。`;
+      debtPenaltyNote = `见证/幽命护体：债印${debt}层已抵消降防，保留暴击+${Math.round(critGain * 100)}%。`;
     } else {
       bucket.def = Math.round(bucket.def * 0.9);
       bucket.crit += critGain;
@@ -1107,7 +1283,14 @@ export function computeCombatPowerProfile(state) {
     if (entry.activeTier >= 4) setPowerBonus += Math.round((175 + realmIdx * 48) * (0.6 + rw * 0.14));
     else if (entry.activeTier >= 2) setPowerBonus += Math.round((65 + realmIdx * 22) * (0.6 + rw * 0.14));
   }
-  const synergyScore = Math.round(rootTotal * (2.5 + realmIdx * 0.5) + (syn.activeList || []).length * (45 + realmIdx * 18) + setPowerBonus);
+  const fateSyn = computeInnateFateSynergies(state);
+  let fateSynBonus = 0;
+  for (const entry of fateSyn.activeList || []) {
+    if (entry.tier === 'supreme') fateSynBonus += 300 + realmIdx * 65;
+    else if (entry.tier === 'tier3') fateSynBonus += 140 + realmIdx * 34;
+    else fateSynBonus += 60 + realmIdx * 16;
+  }
+  const synergyScore = Math.round(rootTotal * (2.5 + realmIdx * 0.5) + (syn.activeList || []).length * (45 + realmIdx * 18) + setPowerBonus + fateSynBonus);
 
   const totalPower = realmScore + manualScore + gearScore + synergyScore;
   const expectedByRealm = [260, 480, 920, 1650, 2750, 4300, 6500, 9600, 13800, 19500];

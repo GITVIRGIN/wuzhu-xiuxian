@@ -1,4 +1,11 @@
-import { V22_EXTRA_INNATE_FATES } from './fates-v22.js';
+import {
+  V22_EXTRA_INNATE_FATES,
+  EXISTING_FATE_TAG_PATCH,
+  FATE_LINEAGES,
+  FATE_SYNERGIES,
+} from './fates-v22.js';
+
+export { FATE_LINEAGES, FATE_SYNERGIES };
 
 export const GAME_META = {
   title: '无主仙途',
@@ -943,6 +950,14 @@ export const INNATE_FATES = [
   },
   ...V22_EXTRA_INNATE_FATES,
 ];
+
+for (const fate of INNATE_FATES) {
+  if (!fate) continue;
+  const patch = EXISTING_FATE_TAG_PATCH[fate.id];
+  if (patch && (!Array.isArray(fate.tags) || fate.tags.length === 0)) {
+    fate.tags = patch.slice();
+  }
+}
 
 export const BREAKTHROUGH_FATES = [
   {

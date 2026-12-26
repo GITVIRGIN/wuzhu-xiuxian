@@ -2,6 +2,8 @@ import {
   GAME_META,
   ORIGINS,
   ROOTS,
+  FATE_LINEAGES,
+  FATE_SYNERGIES,
   RANDOM_SURNAMES,
   RANDOM_GIVEN_MALE,
   RANDOM_GIVEN_FEMALE,
@@ -12,6 +14,7 @@ import { getItemById } from '../data/items-skills.js';
 import {
   createNewGame,
   rollInnateFates,
+  computeInnateFateSynergies,
   listSaveSlots,
   loadGame,
   deleteSaveSlot,
@@ -31,6 +34,8 @@ const ui = {
   name: '',
   originId: ORIGINS[0].id,
   fates: null,
+  locked: [false, false, false],
+  showSynergyGuide: false,
   inited: false,
 };
 
@@ -154,15 +159,53 @@ export function renderCreateView(rootEl, ctx) {
 
     const fateHtml = ui.fates.map((fate, idx) => {
       const rarity = fate.rarity || 'green';
+      const isLocked = Boolean(ui.locked && ui.locked[idx]);
+      const tagsHtml = (Array.isArray(fate.tags) ? fate.tags : []).map((tid) => {
+        const meta = FATE_LINEAGES.find((l) => l.id === tid);
+        if (!meta) return '';
+        return `<span class="fate-lineage-tag" style="color:${meta.color};border-color:${meta.color};">${meta.name}</span>`;
+      }).join('');
       return `
-        <div class="fate-slot rarity-${rarity}" data-testid="create-fate-${idx}-${fate.id}">
-          <div class="fate-name">${fate.name}</div>
-          <div class="fate-rarity rarity-text-${rarity}">${RARITY_LABEL[rarity] || rarity}</div>
+        <div class="fate-slot rarity-${rarity}${isLocked ? ' locked' : ''}" data-testid="create-fate-${idx}-${fate.id}">
+          <div class="fate-slot-top">
+            <div class="fate-name">${fate.name}</div>
+            <button type="button" class="fate-lock-btn${isLocked ? ' active' : ''}" data-testid="fate-lock-${idx}" data-lock-idx="${idx}">${isLocked ? '已锁' : '锁定'}</button>
+          </div>
+          <div class="fate-meta-row">
+            <span class="fate-rarity rarity-text-${rarity}">${RARITY_LABEL[rarity] || rarity}</span>
+            <span class="fate-tags">${tagsHtml}</span>
+          </div>
           <div class="fate-desc">${fate.desc || ''}</div>
           <div class="fate-desc">${fxSummary(fate.effects)}</div>
         </div>
       `;
     }).join('');
+
+    const fateSyn = computeInnateFateSynergies(ui.fates);
+    const fateSynHtml = fateSyn.activeList.length > 0
+      ? fateSyn.activeList.map((entry) => `
+          <div class="fate-syn-card ${entry.tier}" style="border-left-color:${entry.color};" data-testid="create-fate-syn-${entry.id}">
+            <div class="fate-syn-head">
+              <span class="fate-syn-name" style="color:${entry.color};">${entry.name}</span>
+              <span class="fate-syn-badge ${entry.tier}">${entry.tierLabel}</span>
+            </div>
+            <div class="fate-syn-desc">${entry.desc}</div>
+          </div>
+        `).join('')
+      : '<div class="muted small">暂未激活联动。同系2条起激活，凑齐<strong>红+橙+紫（或双红）同系</strong>触发「绝世超级联动」；跨系红+橙+紫亦可触发「三才聚命」。</div>';
+
+    const guideHtml = ui.showSynergyGuide
+      ? `
+        <div class="fate-guide-panel" data-testid="create-fate-guide-panel">
+          <div class="fate-guide-row"><strong>三红逆天命</strong>（任意3条红品）：六灵根+12、全属性+22%、修炼×1.3、战利×1.25、开局护盾18%</div>
+          <div class="fate-guide-row"><strong>三才聚命</strong>（跨系红+橙+紫）：六灵根+8、全属性+14%、修炼×1.18、神通绝技伤+16%</div>
+          ${FATE_SYNERGIES.map((s) => {
+            const lMeta = FATE_LINEAGES.find((l) => l.id === s.lineage);
+            return `<div class="fate-guide-row"><strong style="color:${s.color};">${s.supreme.name}</strong>（${lMeta ? lMeta.name : s.lineage}·红橙紫）：${s.supreme.desc}</div>`;
+          }).join('')}
+        </div>
+      `
+      : '';
 
     const saveHtml = slots.map((row) => {
       const label = `档位${slotLabel(row.slot)}`;
@@ -247,13 +290,18 @@ export function renderCreateView(rootEl, ctx) {
           ${originHtml}
         </div>
 
-        <h2 class="sec-title">三、先天气运 <span class="sec-sub">三槽 · 72条五档池（6红起）</span></h2>
+        <h2 class="sec-title">三、先天气运 <span class="sec-sub">三槽 · 72条五档池（6红起）· 可锁定重摇</span></h2>
         <div class="fate-row" data-testid="create-fates">
           ${fateHtml}
         </div>
-        <div class="btn-row" style="margin-top:10px;">
-          <button type="button" class="btn btn-primary btn-block" data-testid="create-reroll-fates">重摇气运</button>
+        <div class="fate-syn-box" data-testid="create-fate-synergy">
+          ${fateSynHtml}
         </div>
+        <div class="btn-row" style="margin-top:8px;">
+          <button type="button" class="btn btn-primary" style="flex:1;" data-testid="create-reroll-fates">重摇气运</button>
+          <button type="button" class="btn btn-ghost" data-testid="create-fate-guide-btn">${ui.showSynergyGuide ? '收起配方' : '联动配方'}</button>
+        </div>
+        ${guideHtml}
 
         <div class="btn-row" style="margin-top:16px;">
           <button type="button" class="btn btn-danger-solid btn-block" data-testid="create-start" style="min-height:52px;font-size:16px;font-family:var(--serif);letter-spacing:2px;">${startLabel}</button>
@@ -306,14 +354,41 @@ export function renderCreateView(rootEl, ctx) {
       });
     });
 
+    root.querySelectorAll('[data-lock-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-lock-idx'));
+        if (!Array.isArray(ui.locked)) ui.locked = [false, false, false];
+        if (!ui.locked[idx]) {
+          const lockedCount = ui.locked.filter(Boolean).length;
+          if (lockedCount >= 2) {
+            if (ctx && typeof ctx.toast === 'function') ctx.toast('最多同时锁定2槽，留1槽重摇。');
+            return;
+          }
+          ui.locked[idx] = true;
+        } else {
+          ui.locked[idx] = false;
+        }
+        render();
+      });
+    });
+
+    const guideBtn = root.querySelector('[data-testid="create-fate-guide-btn"]');
+    if (guideBtn) {
+      guideBtn.addEventListener('click', () => {
+        ui.showSynergyGuide = !ui.showSynergyGuide;
+        render();
+      });
+    }
+
     const rerollBtn = root.querySelector('[data-testid="create-reroll-fates"]');
     if (rerollBtn) {
       rerollBtn.addEventListener('click', () => {
+        const lockedArr = (ui.fates || []).map((f, i) => (ui.locked && ui.locked[i] ? f : null));
         const prevKey = (ui.fates || []).map((f) => f.id).join(',');
-        let next = rollInnateFates(3);
+        let next = rollInnateFates(3, Math.random, lockedArr);
         let guard = 0;
         while (next.map((f) => f.id).join(',') === prevKey && guard < 6) {
-          next = rollInnateFates(3);
+          next = rollInnateFates(3, Math.random, lockedArr);
           guard += 1;
         }
         ui.fates = next;

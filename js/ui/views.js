@@ -2,6 +2,7 @@ import {
   REGIONS,
   ROOTS,
   ORIGINS,
+  INNATE_FATES,
   SECTS,
   BREAKTHROUGH_FATES,
   REALMS,
@@ -36,6 +37,7 @@ import {
   computeCombatPowerProfile,
   computeActiveSynergies,
   computeActiveGearSets,
+  computeInnateFateSynergies,
   listSaveSlots,
   saveGame,
   loadGame,
@@ -2822,6 +2824,30 @@ function renderCharacterTab(state, el, ctx) {
 
       <h2 class="sec-title">六大灵根 <span class="sec-sub">剑 · 雷 · 水 · 幽 · 体 · 符</span></h2>
       <div>${rootsHtml}</div>
+
+      ${(() => {
+        const fIds = Array.isArray(player.innateFates) ? player.innateFates : [];
+        const fObjs = fIds.map((id) => INNATE_FATES.find((f) => f.id === id)).filter(Boolean);
+        const fSyn = computeInnateFateSynergies(fIds);
+        if (fObjs.length === 0) return '';
+        const pills = fObjs.map((f) => `<span class="fate-char-pill rarity-${esc(f.rarity || 'green')}">${esc(f.name)}</span>`).join('');
+        const synCards = fSyn.activeList.map((entry) => `
+          <div class="fate-syn-card ${esc(entry.tier)}" style="border-left-color:${esc(entry.color)};" data-testid="char-fate-syn-${esc(entry.id)}">
+            <div class="fate-syn-head">
+              <span class="fate-syn-name" style="color:${esc(entry.color)};">${esc(entry.name)}</span>
+              <span class="fate-syn-badge ${esc(entry.tier)}">${esc(entry.tierLabel)}</span>
+            </div>
+            <div class="fate-syn-desc">${esc(entry.desc)}</div>
+          </div>
+        `).join('');
+        return `
+          <div class="char-fate-box" data-testid="char-innate-fates">
+            <div class="small muted" style="margin-bottom:4px;"><strong>先天气运</strong> · ${fSyn.activeList.length > 0 ? `已激活 ${fSyn.activeList.length} 项联动` : '未成联动'}</div>
+            <div class="fate-char-pills">${pills}</div>
+            ${synCards}
+          </div>
+        `;
+      })()}
 
       ${isMortal
         ? `<h2 class="sec-title">流派共鸣 <span class="sec-sub">尚未开脉</span></h2>

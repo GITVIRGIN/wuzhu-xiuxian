@@ -4,6 +4,7 @@ import {
   computeDerivedStats,
   computeCombatPowerProfile,
   computeActiveGearSets,
+  computeInnateFateSynergies,
   clampPlayerVitals,
   addChronicle,
   addItem,
@@ -28,9 +29,10 @@ function makeStatus() {
   return { bleed: 0, poison: 0, shield: 0, stun: 0, focus: 0, defend: 0, vulnerable: 0 };
 }
 
-function collectGearTraits(state, gearSets = null) {
+function collectGearTraits(state, gearSets = null, fateSyn = null) {
   const agg = {
     startShieldPct: 0,
+    startThunderCharge: 0,
     turnHpPct: 0,
     turnMp: 0,
     turnShieldPct: 0,
@@ -57,13 +59,14 @@ function collectGearTraits(state, gearSets = null) {
     lujieRandomProc: false,
     names: [],
     setNames: [],
+    fateSynNames: [],
   };
   for (const item of getEquippedGearItems(state && state.player)) {
     const t = item && item.trait;
     if (!t || typeof t !== 'object') continue;
     if (t.name) agg.names.push(t.name);
     for (const key of Object.keys(agg)) {
-      if (key === 'names' || key === 'setNames') continue;
+      if (key === 'names' || key === 'setNames' || key === 'fateSynNames') continue;
       if (typeof t[key] === 'number') agg[key] += t[key];
       else if (t[key] === true) agg[key] = true;
     }
@@ -82,6 +85,20 @@ function collectGearTraits(state, gearSets = null) {
       if (entry && entry.set && entry.set.name) {
         agg.setNames.push(`${entry.set.name}(${entry.activeTier}件)`);
       }
+    }
+  }
+  const fs = fateSyn || computeInnateFateSynergies(state);
+  if (fs && fs.combinedCombatMods) {
+    for (const [k, v] of Object.entries(fs.combinedCombatMods)) {
+      if (k in agg) {
+        if (typeof v === 'number') agg[k] += v;
+        else if (v === true) agg[k] = true;
+      }
+    }
+  }
+  if (fs && Array.isArray(fs.activeList)) {
+    for (const entry of fs.activeList) {
+      if (entry && entry.name) agg.fateSynNames.push(entry.name);
     }
   }
   return agg;
@@ -228,7 +245,8 @@ export function createCombatSession(state, enemy, opts = {}) {
   const synergies = computeActiveSynergies(state);
   const combined = synergies.combinedMods || {};
   const gearSets = computeActiveGearSets(state);
-  const gearTraits = collectGearTraits(state, gearSets);
+  const fateSynergies = computeInnateFateSynergies(state);
+  const gearTraits = collectGearTraits(state, gearSets, fateSynergies);
   const powerProfile = computeCombatPowerProfile(state);
   const startPaper = Math.max(0, Math.floor((Number(combined.paperSummon) || 0) + (Number(gearTraits.paperSummon) || 0)));
   const playerHpMaxPre = Math.max(1, Math.round(Number(derived.hpMax) || 1));
@@ -251,12 +269,13 @@ export function createCombatSession(state, enemy, opts = {}) {
     onEvent: typeof opts.onEvent === 'function' ? opts.onEvent : null,
     synergies,
     gearSets,
+    fateSynergies,
     combinedMods: combined,
     gearTraits,
     powerProfile,
     playerRoots: { ...(player.roots || {}) },
     skillAffixes: player.skillAffixes ? JSON.parse(JSON.stringify(player.skillAffixes)) : {},
-    thunderCharge: 0,
+    thunderCharge: Math.max(0, Math.floor(Number(gearTraits.startThunderCharge) || 0)),
     shieldCounterPct: Number(combined.counterPct || 0) + getEquippedAffixCounter(state) + gearTraits.counterPct,
     paperExplodePct: Number(combined.paperExplode || 0),
     shuiduBurstTurn: -1,
@@ -318,6 +337,9 @@ export function createCombatSession(state, enemy, opts = {}) {
   }
   if (gearTraits.setNames.length > 0) {
     addLog(session, `套装共鸣：${gearTraits.setNames.join('、')}已成阵。`, 'system', { kind: 'gearset' });
+  }
+  if (gearTraits.fateSynNames.length > 0) {
+    addLog(session, `先天气运共鸣：${gearTraits.fateSynNames.join('、')}已觉醒！`, 'player', { kind: 'fatesyn' });
   }
   if (startPaper > 0) {
     addLog(
