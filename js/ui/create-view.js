@@ -61,12 +61,22 @@ function fxSummary(effects) {
   if (!effects) return '';
   const parts = [];
   if (effects.hp) parts.push(`气血${effects.hp > 0 ? '+' : ''}${effects.hp}`);
+  if (effects.hpPct) parts.push(`气血+${Math.round(effects.hpPct * 100)}%`);
   if (effects.mp) parts.push(`灵力${effects.mp > 0 ? '+' : ''}${effects.mp}`);
+  if (effects.mpPct) parts.push(`灵力+${Math.round(effects.mpPct * 100)}%`);
   if (effects.atk) parts.push(`攻击${effects.atk > 0 ? '+' : ''}${effects.atk}`);
+  if (effects.atkPct) parts.push(`攻击+${Math.round(effects.atkPct * 100)}%`);
   if (effects.def) parts.push(`防御${effects.def > 0 ? '+' : ''}${effects.def}`);
+  if (effects.defPct) parts.push(`防御+${Math.round(effects.defPct * 100)}%`);
   if (effects.spd) parts.push(`身法${effects.spd > 0 ? '+' : ''}${effects.spd}`);
   if (effects.crit) parts.push(`暴击${effects.crit > 0 ? '+' : ''}${Math.round(effects.crit * 100)}%`);
   if (effects.roots) parts.push(`六灵根各+${effects.roots}`);
+  if (effects.rootBonus && typeof effects.rootBonus === 'object') {
+    for (const [rid, val] of Object.entries(effects.rootBonus)) {
+      const rMeta = ROOTS.find((r) => r.id === rid);
+      parts.push(`${rMeta ? rMeta.name : rid}+${val}`);
+    }
+  }
   if (effects.money) parts.push(`灵钱${effects.money > 0 ? '+' : ''}${effects.money}`);
   if (effects.shards) parts.push(`碎箓${effects.shards > 0 ? '+' : ''}${effects.shards}`);
   if (effects.debt) parts.push(`债印${effects.debt > 0 ? '+' : ''}${effects.debt}`);
@@ -237,7 +247,7 @@ export function renderCreateView(rootEl, ctx) {
           ${originHtml}
         </div>
 
-        <h2 class="sec-title">三、先天气运 <span class="sec-sub">三槽</span></h2>
+        <h2 class="sec-title">三、先天气运 <span class="sec-sub">三槽 · 72条五档池（6红起）</span></h2>
         <div class="fate-row" data-testid="create-fates">
           ${fateHtml}
         </div>

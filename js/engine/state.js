@@ -198,6 +198,11 @@ export function createNewGame({
         roots[root.id] += Number(effects.roots || 0);
       }
     }
+    if (effects.rootBonus && typeof effects.rootBonus === 'object') {
+      for (const [rid, val] of Object.entries(effects.rootBonus)) {
+        if (roots[rid] !== undefined) roots[rid] += Number(val || 0);
+      }
+    }
     money += Number(effects.money || 0);
     shards += Number(effects.shards || 0);
     debt += Number(effects.debt || 0);

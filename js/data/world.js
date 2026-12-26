@@ -1,3 +1,5 @@
+import { V22_EXTRA_INNATE_FATES } from './fates-v22.js';
+
 export const GAME_META = {
   title: '无主仙途',
   subtitle: '1644 · 天庭删档失败',
@@ -939,6 +941,7 @@ export const INNATE_FATES = [
     desc: '碎箓的残字长进命里，修行快，捡漏准，天雷也认旧字。每月得拿香火供着。',
     effects: { mp: 60, expMul: 1.25, lootMul: 1.2, tribulationReduce: 0.18, debt: 1, upkeepMoney: 5 },
   },
+  ...V22_EXTRA_INNATE_FATES,
 ];
 
 export const BREAKTHROUGH_FATES = [
