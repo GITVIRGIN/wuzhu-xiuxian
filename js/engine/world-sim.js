@@ -1793,18 +1793,23 @@ export function getMarketStock(state) {
   const realm = REALMS[realmIdx] || REALMS[0];
   const regionIdx = Math.max(0, REGIONS.findIndex((item) => item.id === region.id));
   const stock = [];
+  const monthKey = `${Number(state.clock && state.clock.totalMonths) || 0}:${region.id}`;
+  const boughtMap = (state.world && state.world.marketBought) || {};
 
   const pushItemEntry = (itemId, qty) => {
     const item = getItemById(itemId);
     if (!item) return;
+    const bought = Math.max(0, Number(boughtMap[`${monthKey}:${item.id}`]) || 0);
+    const left = Math.max(0, qty - bought);
     stock.push({
       kind: 'item',
       id: item.id,
       itemId: item.id,
       name: item.name,
       price: Number(item.price) || 1,
-      qty,
-      stock: qty,
+      qty: left,
+      stock: left,
+      maxStock: qty,
       rarity: item.rarity,
       icon: item.icon,
       category: item.category,
@@ -1937,15 +1942,31 @@ export function buyMarketItem(state, itemId, qty = 1) {
 
   const item = getItemById(entry.id);
   if (!item) return { ok: false, msg: '坊市货单上没有这件东西。' };
+  const availStock = Math.max(0, Number(entry.stock) || 0);
+  if (availStock <= 0) {
+    return { ok: false, msg: `${item.name}本月货架已售罄，下月再来。` };
+  }
+  if (availStock < amount) {
+    return { ok: false, msg: `${item.name}本月余货仅剩${availStock}份。` };
+  }
   const total = Number(entry.price) * amount;
   if ((Number(player.money) || 0) < total) {
     return { ok: false, msg: `买${amount}份${item.name}要${total}文，钱不够。` };
   }
   player.money -= total;
   addItem(state, item.id, amount);
-  recordMissionProgress(state, 'collect', amount);
+  if (!state.world) state.world = {};
+  if (!state.world.marketBought || typeof state.world.marketBought !== 'object') {
+    state.world.marketBought = {};
+  }
+  const monthKey = `${Number(state.clock && state.clock.totalMonths) || 0}:${region.id}`;
+  const bKey = `${monthKey}:${item.id}`;
+  state.world.marketBought[bKey] = (Number(state.world.marketBought[bKey]) || 0) + amount;
+  if (player.activeMission && player.activeMission.targetType === 'collect' && player.activeMission.targetItemId === item.id) {
+    recordMissionProgress(state, 'collect', amount);
+  }
   addChronicle(state, '我', `${player.name}在${region.shortName}坊市花${total}文买了${item.name}${amount > 1 ? `×${amount}` : ''}。`);
-  return { ok: true, msg: `买了${item.name}×${amount}，花了${total}文。`, spent: total, entry };
+  return { ok: true, msg: `买了${item.name}×${amount}，花了${total}文。`, spent: total, stockLeft: Math.max(0, availStock - amount), entry };
 }
 
 export function sellMarketItem(state, itemId, qty = 1) {
@@ -1965,8 +1986,17 @@ export function sellMarketItem(state, itemId, qty = 1) {
     : Math.max(1, Math.floor(Number(item.price) * 0.65));
   const total = priceEach * amount;
   player.money = (Number(player.money) || 0) + total;
-  if (getItemQty(state, itemId) <= 0 && Array.isArray(player.equippedArtifacts)) {
-    player.equippedArtifacts = player.equippedArtifacts.map((slot) => (slot === itemId ? null : slot));
+  if (getItemQty(state, itemId) <= 0) {
+    if (player.equippedGear && typeof player.equippedGear === 'object') {
+      for (const s of ['weapon', 'armor', 'talisman', 'ornament']) {
+        if (player.equippedGear[s] === itemId) player.equippedGear[s] = null;
+      }
+      const filled = ['weapon', 'armor', 'talisman', 'ornament'].map((s) => player.equippedGear[s]).filter(Boolean);
+      player.equippedArtifacts = [filled[0] || null, filled[1] || null];
+    } else if (Array.isArray(player.equippedArtifacts)) {
+      player.equippedArtifacts = player.equippedArtifacts.map((slot) => (slot === itemId ? null : slot));
+    }
+    clampPlayerVitals(state);
   }
   addChronicle(state, '我', `${player.name}在${region.shortName}坊市卖了${item.name}${amount > 1 ? `×${amount}` : ''}，换回${total}文。`);
   return { ok: true, msg: `卖了${item.name}×${amount}，得了${total}文。`, earned: total };
@@ -2039,8 +2069,17 @@ export function sellAtStall(state, itemId, qty = 1) {
     : Math.max(1, Math.floor(Number(item.price) * 0.8));
   const total = priceEach * amount;
   player.money = (Number(player.money) || 0) + total;
-  if (getItemQty(state, itemId) <= 0 && Array.isArray(player.equippedArtifacts)) {
-    player.equippedArtifacts = player.equippedArtifacts.map((slot) => (slot === itemId ? null : slot));
+  if (getItemQty(state, itemId) <= 0) {
+    if (player.equippedGear && typeof player.equippedGear === 'object') {
+      for (const s of ['weapon', 'armor', 'talisman', 'ornament']) {
+        if (player.equippedGear[s] === itemId) player.equippedGear[s] = null;
+      }
+      const filled = ['weapon', 'armor', 'talisman', 'ornament'].map((s) => player.equippedGear[s]).filter(Boolean);
+      player.equippedArtifacts = [filled[0] || null, filled[1] || null];
+    } else if (Array.isArray(player.equippedArtifacts)) {
+      player.equippedArtifacts = player.equippedArtifacts.map((slot) => (slot === itemId ? null : slot));
+    }
+    clampPlayerVitals(state);
   }
   const msg = `支摊卖了一天，${item.name}×${amount}出手得${total}文。${survivalNote ? `（${survivalNote}）` : ''}`;
   addChronicle(state, '我', msg);
@@ -2679,13 +2718,16 @@ export function getResourceAcquireGuide(state, resourceId) {
   const stockEntry = item
     ? localStock.find((row) => row.kind === 'item' && row.id === resourceId)
     : null;
-  const canQuickBuyHere = Boolean(region.hasMarket && stockEntry);
+  const stockLeft = stockEntry ? Math.max(0, Number(stockEntry.stock) || 0) : 0;
+  const canQuickBuyHere = Boolean(region.hasMarket && stockEntry && stockLeft > 0);
   const unitPrice = stockEntry ? (Number(stockEntry.price) || Number(item && item.price) || 0) : (Number(item && item.price) || 0);
   const reasonIfNoBuy = canQuickBuyHere
     ? ''
     : (!region.hasMarket
       ? `当前所在【${region.name}】没有坊市。`
-      : `当前【${region.name}坊市】不卖此物。`);
+      : (stockEntry && stockLeft <= 0
+        ? `本地坊市本月已售罄，下月补货或前往他州坊市。`
+        : `当前【${region.name}坊市】不卖此物。`));
 
   let buyRegionId = null;
   if (!canQuickBuyHere) {
@@ -2761,6 +2803,7 @@ export function getResourceAcquireGuide(state, resourceId) {
     name: item ? item.name : resourceId,
     icon: item ? item.icon : '',
     canQuickBuyHere,
+    stockLeft,
     unitPrice,
     marketName: `${region.name}坊市`,
     reasonIfNoBuy,

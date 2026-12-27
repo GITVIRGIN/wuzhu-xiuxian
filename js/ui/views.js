@@ -268,7 +268,7 @@ export function openBagModal(ctx, initialCat = 'all') {
 
       const filtered = inventory.filter(({ item }) => {
         if (ui.cat === 'all') return true;
-        if (ui.cat === 'other') return ['material', 'curio', 'seed', 'breakthrough'].includes(item.category);
+        if (ui.cat === 'other') return ['material', 'curio', 'seed', 'breakthrough', 'consumable'].includes(item.category);
         return item.category === ui.cat;
       });
 
@@ -290,7 +290,8 @@ export function openBagModal(ctx, initialCat = 'all') {
           }
           let btns = '';
           if (item.usable && item.category !== 'breakthrough') {
-            btns += `<button type="button" class="btn btn-primary btn-sm" data-testid="bag-use-${esc(item.id)}" data-bag-use="${esc(item.id)}">${item.category === 'food' ? '食用' : '服用'}</button>`;
+            const useLbl = item.learnCaveRecall ? '研读' : (item.category === 'food' ? '食用' : '服用');
+            btns += `<button type="button" class="btn btn-primary btn-sm" data-testid="bag-use-${esc(item.id)}" data-bag-use="${esc(item.id)}">${useLbl}</button>`;
           }
           if (item.category === 'artifact') {
             const slotKey = item.gearSlot || 'talisman';
@@ -531,12 +532,13 @@ function openShortageModal(ctx, spec) {
         if (row.short > 0) {
           if (guide.canQuickBuyHere) {
             const onePrice = guide.unitPrice;
-            const allPrice = onePrice * row.short;
-            actionHtml += `<div class="small primary" style="margin-top:4px;">本地【${esc(guide.marketName)}】有售 · 单价 ${onePrice} 文</div>`;
+            const buyAllQty = Math.min(row.short, Math.max(1, Number(guide.stockLeft) || row.short));
+            const allPrice = onePrice * buyAllQty;
+            actionHtml += `<div class="small primary" style="margin-top:4px;">本地【${esc(guide.marketName)}】有售 · 单价 ${onePrice} 文 · 余货 ${Number(guide.stockLeft) || 0}</div>`;
             actionHtml += '<div class="btn-row" style="margin-top:6px;">';
             actionHtml += `<button type="button" class="btn btn-sm btn-primary" data-testid="shortage-buy-one-${esc(row.id)}" data-sbuy-id="${esc(row.id)}" data-sbuy-qty="1" ${money >= onePrice ? '' : 'disabled'}>买1份（${onePrice}文）</button>`;
-            if (row.short > 1) {
-              actionHtml += `<button type="button" class="btn btn-sm btn-primary" data-testid="shortage-buy-all-${esc(row.id)}" data-sbuy-id="${esc(row.id)}" data-sbuy-qty="${row.short}" ${money >= allPrice ? '' : 'disabled'}>一键补齐${row.short}份（${allPrice}文）</button>`;
+            if (buyAllQty > 1) {
+              actionHtml += `<button type="button" class="btn btn-sm btn-primary" data-testid="shortage-buy-all-${esc(row.id)}" data-sbuy-id="${esc(row.id)}" data-sbuy-qty="${buyAllQty}" ${money >= allPrice ? '' : 'disabled'}>${buyAllQty < row.short ? `买余货${buyAllQty}份` : `一键补齐${buyAllQty}份`}（${allPrice}文）</button>`;
             }
             actionHtml += '</div>';
           } else {
@@ -570,8 +572,10 @@ function openShortageModal(ctx, spec) {
         `;
       }).join('');
 
-      const execBtnHtml = allReady && typeof spec.onReady === 'function'
-        ? `<div class="btn-row" style="margin-top:12px;"><button type="button" class="btn btn-primary btn-block" data-testid="shortage-execute">材料已齐 · 立即${esc(spec.actionLabel || '继续')}</button></div>`
+      const execBtnHtml = allReady
+        ? (typeof spec.onReady === 'function'
+          ? `<div class="btn-row" style="margin-top:12px;"><button type="button" class="btn btn-primary btn-block" data-testid="shortage-execute">材料已齐 · 立即${esc(spec.actionLabel || '继续')}</button></div>`
+          : '<div class="btn-row" style="margin-top:12px;"><button type="button" class="btn btn-primary btn-block" data-testid="shortage-close">材料已齐 · 返回</button></div>')
         : '<div class="btn-row" style="margin-top:12px;"><button type="button" class="btn btn-ghost btn-block" data-testid="shortage-close">先去备齐</button></div>';
 
       body.innerHTML = `
@@ -2544,6 +2548,12 @@ function renderCaveAlchemy(state, el, ctx) {
           title: '置办丹炉缺钱',
           subtitle: '搬回粗铜旧丹炉后就能自炼丹药。',
           missing: [{ kind: 'money', id: 'money', name: '灵钱', need: curInfo.furnaceCost }],
+          actionLabel: '置办丹炉',
+          onReady: () => {
+            const r = buyCaveFurnace(state);
+            if (r && r.ok) commit(ctx, r.msg);
+            else toast(ctx, (r && r.msg) || '丹炉没搬回来。');
+          },
         });
         return;
       }
@@ -3949,7 +3959,7 @@ export function openBreakthroughModal(ctx, opts = {}) {
         }
         ui.result = res;
         ui.error = (!res.ok && !res.failed) ? (res.msg || '') : '';
-        if (res.ok) {
+        if (res.ok || res.failed) {
           ctx.render();
           ctx.save();
         }
@@ -3996,6 +4006,8 @@ export function openBreakthroughModal(ctx, opts = {}) {
             title: '突破缺料',
             subtitle: '凑齐破境丹和碎箓后再试冲关。',
             missing,
+            actionLabel: '返回冲关',
+            onReady: () => openBreakthroughModal(ctx, { source }),
           });
         });
       }
@@ -4058,8 +4070,13 @@ function openMarketModal(ctx) {
             if (!apt.ok) aptBlocked = apt.reqText || apt.reason || '资质未达标';
           }
         }
-        const disabled = already || tooPoor || Boolean(aptBlocked);
+        const soldOut = !isSkill && Number(entry.stock) <= 0;
+        const disabled = already || tooPoor || soldOut || Boolean(aptBlocked);
         const slotText = isSkill ? `功法·${SLOT_LABEL[entry.slot] || entry.slot}` : '';
+        const ownedQty = !isSkill ? getItemQty(state, entry.id) : 0;
+        const metaRight = isSkill
+          ? (already ? ' · 已学会' : (aptBlocked ? ' · 资质未达' : ''))
+          : ` · 余货 ${Number(entry.stock) || 0} · 已有 ${ownedQty}`;
         return `
           <div class="ledger-row" data-testid="market-stock-${esc(entry.id)}">
             <div class="row-main" style="display:flex;gap:8px;align-items:flex-start;">
@@ -4068,11 +4085,11 @@ function openMarketModal(ctx) {
                 <div class="row-title">${esc(entry.name)} <span class="${rarityClass(entry.rarity)} small">${rarityLabel(entry.rarity)}</span>${slotText ? ` <span class="small primary">${slotText}</span>` : ''}</div>
                 <div class="row-sub">${esc(entry.desc || '')}</div>
                 ${passiveHint ? `<div class="row-sub primary">${esc(passiveHint)}${aptBlocked ? ` · <span class="cinnabar">${esc(aptBlocked)}</span>` : ''}</div>` : ''}
-                <div class="row-sub num">${entry.price}文${already ? ' · 已学会' : (aptBlocked ? ' · 资质未达' : '')}</div>
+                <div class="row-sub num">${entry.price}文${metaRight}</div>
               </div>
             </div>
             <div class="row-side">
-              <button type="button" class="btn btn-sm ${disabled ? 'btn-ghost' : ''}" data-testid="market-buy-${esc(entry.id)}" data-buy="${esc(entry.id)}" ${disabled ? 'disabled' : ''}>买下</button>
+              <button type="button" class="btn btn-sm ${disabled ? 'btn-ghost' : ''}" data-testid="market-buy-${esc(entry.id)}" data-buy="${esc(entry.id)}" ${disabled ? 'disabled' : ''}>${soldOut ? '已售罄' : '买下'}</button>
             </div>
           </div>
         `;
@@ -4084,7 +4101,9 @@ function openMarketModal(ctx) {
       const sellHtml = inventory.map((row) => {
         const item = getItemById(row.id);
         if (!item) return '';
-        const price = Math.max(1, Math.floor((Number(item.price) || 1) * 0.5));
+        const price = item.category === 'trade' && item.sellPrices
+          ? Math.max(1, Number(item.sellPrices[region.id] || Math.floor((Number(item.price) || 1) * 0.75)))
+          : Math.max(1, Math.floor((Number(item.price) || 1) * 0.65));
         return `
           <div class="ledger-row">
             <div class="row-main" style="display:flex;gap:8px;align-items:center;">

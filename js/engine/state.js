@@ -734,6 +734,9 @@ export function ensureV2State(state) {
   if (!state.world.regionBossCooldowns || typeof state.world.regionBossCooldowns !== 'object' || Array.isArray(state.world.regionBossCooldowns)) {
     state.world.regionBossCooldowns = {};
   }
+  if (!state.world.marketBought || typeof state.world.marketBought !== 'object' || Array.isArray(state.world.marketBought)) {
+    state.world.marketBought = {};
+  }
 
   if (!state.cases || typeof state.cases !== 'object') state.cases = {};
   const cases = state.cases;
