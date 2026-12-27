@@ -2594,7 +2594,7 @@ export function turnInSectMission(state) {
   };
 }
 
-export function buySectShopItem(state, entry) {
+export function buySectShopItem(state, entry, qty = 1) {
   const player = state.player;
   if (!player.sectId) return { ok: false, msg: '还没入宗门，进不了藏经阁。' };
   const sect = getSect(player.sectId);
@@ -2609,11 +2609,11 @@ export function buySectShopItem(state, entry) {
   const target = lookup;
   const cost = Number(target.cost);
   if (!Number.isFinite(cost) || cost <= 0) return { ok: false, msg: '这件东西没标价。' };
-  if ((Number(player.sectContrib) || 0) < cost) {
-    return { ok: false, msg: `要${cost}点宗门贡献，手上只有${Number(player.sectContrib) || 0}点。` };
-  }
 
   if (target.kind === 'skill') {
+    if ((Number(player.sectContrib) || 0) < cost) {
+      return { ok: false, msg: `要${cost}点宗门贡献，手上只有${Number(player.sectContrib) || 0}点。` };
+    }
     const skill = getSkillById(target.id);
     if (!skill) return { ok: false, msg: '这本功法册子缺页。' };
     if (Number(skill.realmMin || 0) > Number(player.realmIdx || 0)) {
@@ -2634,11 +2634,18 @@ export function buySectShopItem(state, entry) {
 
   const item = getItemById(target.id);
   if (!item) return { ok: false, msg: '藏经阁货架上没有这件东西。' };
-  player.sectContrib -= cost;
-  addItem(state, item.id, 1);
-  recordMissionProgress(state, 'collect', 1);
-  addChronicle(state, '宗门', `${player.name}在${sect.name}藏经阁用${cost}点贡献换了${item.name}。`);
-  return { ok: true, msg: `换了${item.name}，花了${cost}点贡献。`, cost, entry: target };
+  const amount = Math.max(1, Math.floor(Number(qty) || 1));
+  const totalCost = cost * amount;
+  if ((Number(player.sectContrib) || 0) < totalCost) {
+    return { ok: false, msg: `换${amount}份${item.name}要${totalCost}点宗门贡献，手上只有${Number(player.sectContrib) || 0}点。` };
+  }
+  player.sectContrib -= totalCost;
+  addItem(state, item.id, amount);
+  if (player.activeMission && player.activeMission.targetType === 'collect' && player.activeMission.targetItemId === item.id) {
+    recordMissionProgress(state, 'collect', amount);
+  }
+  addChronicle(state, '宗门', `${player.name}在${sect.name}藏经阁用${totalCost}点贡献换了${item.name}${amount > 1 ? `×${amount}` : ''}。`);
+  return { ok: true, msg: `换了${item.name}×${amount}，花了${totalCost}点贡献。`, cost: totalCost, qty: amount, entry: target };
 }
 
 export function clearDebtAtHeishan(state, mode) {

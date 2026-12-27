@@ -202,6 +202,89 @@ let comprehendLockId = null;
 let comprehendPayMode = 'shards';
 let sectSubTab = 'missions';
 let sectShopCat = 'all';
+let sectShopQtyId = null;
+
+function renderQtyPickerHtml({ prefix, id, unitPrice, unitLabel, maxQty, initQty = 1, mode = 'buy', actionVerb = '买下' }) {
+  const safeMax = Math.max(1, Math.floor(Number(maxQty) || 1));
+  const curQty = Math.max(1, Math.min(safeMax, Math.floor(Number(initQty) || 1)));
+  const total = curQty * Number(unitPrice || 0);
+  const presets = [];
+  if (mode === 'buy') {
+    if (safeMax >= 5) presets.push(`<button type="button" class="qty-preset" data-qty-set="5">×5</button>`);
+    if (safeMax >= 10) presets.push(`<button type="button" class="qty-preset" data-qty-set="10">×10</button>`);
+    presets.push(`<button type="button" class="qty-preset" data-qty-set="${safeMax}">最大(${safeMax})</button>`);
+  } else {
+    if (safeMax >= 4) presets.push(`<button type="button" class="qty-preset" data-qty-set="${Math.floor(safeMax / 2)}">半数</button>`);
+    presets.push(`<button type="button" class="qty-preset" data-qty-set="${safeMax}">全卖(${safeMax})</button>`);
+  }
+  return `
+    <div class="qty-picker" data-testid="${esc(prefix)}-qty-picker-${esc(id)}">
+      <div class="qty-top">
+        <div class="qty-stepper">
+          <button type="button" class="qty-step-btn" data-qty-dec aria-label="减少">-</button>
+          <input type="number" inputmode="numeric" class="qty-input num" min="1" max="${safeMax}" value="${curQty}" data-testid="${esc(prefix)}-qty-input-${esc(id)}" data-qty-input />
+          <button type="button" class="qty-step-btn" data-qty-inc aria-label="增加">+</button>
+        </div>
+        <div class="qty-presets">${presets.join('')}</div>
+      </div>
+      <div class="qty-footer">
+        <span class="qty-total num" data-qty-total>共 ${total}${esc(unitLabel)}</span>
+        <div class="qty-actions">
+          <button type="button" class="btn btn-sm btn-ghost" data-qty-close>收起</button>
+          <button type="button" class="btn btn-sm btn-primary" data-testid="${esc(prefix)}-qty-confirm-${esc(id)}" data-qty-confirm>${esc(actionVerb)} ${curQty} 份</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function bindQtyPicker(container, { unitPrice, unitLabel, maxQty, actionVerb, onConfirm, onClose }) {
+  if (!container) return;
+  const safeMax = Math.max(1, Math.floor(Number(maxQty) || 1));
+  const input = container.querySelector('[data-qty-input]');
+  const totalEl = container.querySelector('[data-qty-total]');
+  const confirmBtn = container.querySelector('[data-qty-confirm]');
+  const clampQty = (raw) => {
+    const n = Math.floor(Number(raw) || 0);
+    return Math.max(1, Math.min(safeMax, n || 1));
+  };
+  let curQty = input ? clampQty(input.value) : 1;
+  const syncUI = (writeInput = true) => {
+    if (writeInput && input) input.value = String(curQty);
+    if (totalEl) totalEl.textContent = `共 ${curQty * Number(unitPrice || 0)}${unitLabel}`;
+    if (confirmBtn) confirmBtn.textContent = `${actionVerb} ${curQty} 份`;
+  };
+  if (input) {
+    input.addEventListener('input', () => {
+      const raw = input.value.trim();
+      if (raw === '') return;
+      curQty = clampQty(raw);
+      syncUI(false);
+    });
+    input.addEventListener('blur', () => {
+      curQty = clampQty(input.value);
+      syncUI(true);
+    });
+  }
+  const decBtn = container.querySelector('[data-qty-dec]');
+  if (decBtn) decBtn.addEventListener('click', () => { curQty = Math.max(1, curQty - 1); syncUI(true); });
+  const incBtn = container.querySelector('[data-qty-inc]');
+  if (incBtn) incBtn.addEventListener('click', () => { curQty = Math.min(safeMax, curQty + 1); syncUI(true); });
+  container.querySelectorAll('[data-qty-set]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      curQty = clampQty(btn.getAttribute('data-qty-set'));
+      syncUI(true);
+    });
+  });
+  if (confirmBtn) {
+    confirmBtn.addEventListener('click', () => {
+      curQty = input ? clampQty(input.value) : curQty;
+      onConfirm(curQty);
+    });
+  }
+  const closeBtn = container.querySelector('[data-qty-close]');
+  if (closeBtn) closeBtn.addEventListener('click', () => onClose());
+}
 
 function tagMeta(tagId) {
   if (!tagId || tagId === 'general') return { name: '通用', color: '#5E564C' };
@@ -651,7 +734,7 @@ function openShortageModal(ctx, spec) {
 }
 
 function openEarnMoneyModal(ctx) {
-  const ui = { tab: 'jobs' };
+  const ui = { tab: 'jobs', qtyKey: null };
   ctx.openModal({
     title: '营生赚银',
     testid: 'earn-modal',
@@ -710,27 +793,44 @@ function openEarnMoneyModal(ctx) {
           <div class="muted small" style="margin-bottom:8px;">产地买货，运到外州高价卖出赚差价。在「舆图」点击州名就能带货赶路。</div>
           <h3 class="modal-section">${esc(region.shortName)}产地进货</h3>
           <div class="ledger">
-            ${buyRows.length > 0 ? buyRows.map((q) => `
-              <div class="bag-item-row">
-                <div style="min-width:0;flex:1;">
-                  <div class="row-title">${esc(q.item.name)} <span class="num small primary">进价 ${q.buyPrice}文</span></div>
-                  <div class="row-sub">运往${esc(q.bestRegionName)}可卖 ${q.bestPrice}文/份（净赚 +${q.bestProfit}文）</div>
+            ${buyRows.length > 0 ? buyRows.map((q) => {
+              const maxBuy = Math.max(1, Math.min(99, Math.floor(money / q.buyPrice)));
+              const pickerOpen = ui.qtyKey === `tbuy:${q.item.id}` && money >= q.buyPrice;
+              return `
+              <div class="qty-row-wrap">
+                <div class="bag-item-row">
+                  <div style="min-width:0;flex:1;">
+                    <div class="row-title">${esc(q.item.name)} <span class="num small primary">进价 ${q.buyPrice}文</span></div>
+                    <div class="row-sub">运往${esc(q.bestRegionName)}可卖 ${q.bestPrice}文/份（净赚 +${q.bestProfit}文）</div>
+                  </div>
+                  <div class="row-side-stack">
+                    <button type="button" class="btn btn-primary btn-sm" data-testid="trade-buy-${esc(q.item.id)}" data-trade-buy="${esc(q.item.id)}" ${money >= q.buyPrice ? '' : 'disabled'}>进1份</button>
+                    ${money >= q.buyPrice ? `<button type="button" class="btn btn-sm btn-ghost" data-testid="trade-buy-qty-open-${esc(q.item.id)}" data-earn-qty-open="tbuy:${esc(q.item.id)}">${pickerOpen ? '收起' : '自选'}</button>` : ''}
+                  </div>
                 </div>
-                <button type="button" class="btn btn-primary btn-sm" data-testid="trade-buy-${esc(q.item.id)}" data-trade-buy="${esc(q.item.id)}" ${money >= q.buyPrice ? '' : 'disabled'}>进1份</button>
-              </div>
-            `).join('') : '<div class="muted small" style="padding:8px 0;">此地不产特产商货，可把别州带来的货在此出手。</div>'}
+                ${pickerOpen ? renderQtyPickerHtml({ prefix: 'trade-buy', id: q.item.id, unitPrice: q.buyPrice, unitLabel: '文', maxQty: maxBuy, initQty: Math.min(5, maxBuy), mode: 'buy', actionVerb: '进货' }) : ''}
+              </div>`;
+            }).join('') : '<div class="muted small" style="padding:8px 0;">此地不产特产商货，可把别州带来的货在此出手。</div>'}
           </div>
           <h3 class="modal-section">背囊商货卖出</h3>
           <div class="ledger">
-            ${ownedTrades.length > 0 ? ownedTrades.map(({ quote: q, qty }) => `
-              <div class="bag-item-row">
-                <div style="min-width:0;flex:1;">
-                  <div class="row-title">${esc(q.item.name)} <span class="small muted num">×${qty}</span></div>
-                  <div class="row-sub">本地收购价 <b class="num">${q.sellHere}文/份</b>${q.sellHere >= q.buyPrice ? `（净赚+${q.sellHere - q.buyPrice}文）` : `（最高${q.bestRegionName}${q.bestPrice}文）`}</div>
+            ${ownedTrades.length > 0 ? ownedTrades.map(({ quote: q, qty }) => {
+              const pickerOpen = ui.qtyKey === `tsell:${q.item.id}` && qty > 1;
+              return `
+              <div class="qty-row-wrap">
+                <div class="bag-item-row">
+                  <div style="min-width:0;flex:1;">
+                    <div class="row-title">${esc(q.item.name)} <span class="small muted num">×${qty}</span></div>
+                    <div class="row-sub">本地收购价 <b class="num">${q.sellHere}文/份</b>${q.sellHere >= q.buyPrice ? `（净赚+${q.sellHere - q.buyPrice}文）` : `（最高${q.bestRegionName}${q.bestPrice}文）`}</div>
+                  </div>
+                  <div class="row-side-stack">
+                    <button type="button" class="btn btn-sm" data-testid="trade-sell-${esc(q.item.id)}" data-trade-sell="${esc(q.item.id)}">卖1份</button>
+                    ${qty > 1 ? `<button type="button" class="btn btn-sm btn-ghost" data-testid="trade-sell-qty-open-${esc(q.item.id)}" data-earn-qty-open="tsell:${esc(q.item.id)}">${pickerOpen ? '收起' : '自选'}</button>` : ''}
+                  </div>
                 </div>
-                <button type="button" class="btn btn-sm" data-testid="trade-sell-${esc(q.item.id)}" data-trade-sell="${esc(q.item.id)}">卖1份</button>
-              </div>
-            `).join('') : '<div class="muted small" style="padding:8px 0;">背囊里还没有特产商货。</div>'}
+                ${pickerOpen ? renderQtyPickerHtml({ prefix: 'trade-sell', id: q.item.id, unitPrice: q.sellHere, unitLabel: '文', maxQty: qty, initQty: qty, mode: 'sell', actionVerb: '卖出' }) : ''}
+              </div>`;
+            }).join('') : '<div class="muted small" style="padding:8px 0;">背囊里还没有特产商货。</div>'}
           </div>
         `;
       } else {
@@ -745,13 +845,20 @@ function openEarnMoneyModal(ctx) {
               const p = item.category === 'trade' && item.sellPrices
                 ? Math.max(1, Number(item.sellPrices[region.id] || Math.floor(Number(item.price) * 0.68)))
                 : Math.max(1, Math.floor(Number(item.price) * 0.68));
+              const pickerOpen = ui.qtyKey === `stall:${item.id}` && qty > 1;
               return `
-                <div class="bag-item-row">
-                  <div style="min-width:0;flex:1;">
-                    <div class="row-title">${esc(item.name)} <span class="small muted num">×${qty}</span></div>
-                    <div class="row-sub">摆摊价 <b class="num">${p}文/份</b></div>
+                <div class="qty-row-wrap">
+                  <div class="bag-item-row">
+                    <div style="min-width:0;flex:1;">
+                      <div class="row-title">${esc(item.name)} <span class="small muted num">×${qty}</span></div>
+                      <div class="row-sub">摆摊价 <b class="num">${p}文/份</b></div>
+                    </div>
+                    <div class="row-side-stack">
+                      <button type="button" class="btn btn-sm" data-testid="stall-sell-${esc(item.id)}" data-stall-sell="${esc(item.id)}">摆摊卖1份</button>
+                      ${qty > 1 ? `<button type="button" class="btn btn-sm btn-ghost" data-testid="stall-sell-qty-open-${esc(item.id)}" data-earn-qty-open="stall:${esc(item.id)}">${pickerOpen ? '收起' : '自选'}</button>` : ''}
+                    </div>
                   </div>
-                  <button type="button" class="btn btn-sm" data-testid="stall-sell-${esc(item.id)}" data-stall-sell="${esc(item.id)}">摆摊卖1份</button>
+                  ${pickerOpen ? renderQtyPickerHtml({ prefix: 'stall-sell', id: item.id, unitPrice: p, unitLabel: '文', maxQty: qty, initQty: qty, mode: 'sell', actionVerb: '摆摊卖' }) : ''}
                 </div>
               `;
             }).join('') : '<div class="muted small" style="padding:8px 0;">背囊里没有能摆摊散卖的货。</div>'}
@@ -768,9 +875,94 @@ function openEarnMoneyModal(ctx) {
       body.querySelectorAll('[data-earn-tab]').forEach((btn) => {
         btn.addEventListener('click', () => {
           ui.tab = btn.getAttribute('data-earn-tab') || 'jobs';
+          ui.qtyKey = null;
           api.refresh();
         });
       });
+
+      body.querySelectorAll('[data-earn-qty-open]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const k = btn.getAttribute('data-earn-qty-open');
+          ui.qtyKey = ui.qtyKey === k ? null : k;
+          api.refresh();
+        });
+      });
+
+      if (ui.qtyKey) {
+        const [kind, itemId] = ui.qtyKey.split(':');
+        if (kind === 'tbuy') {
+          const q = getTradeQuote(itemId, region.id);
+          const picker = body.querySelector(`[data-testid="trade-buy-qty-picker-${itemId}"]`);
+          if (q && picker) {
+            bindQtyPicker(picker, {
+              unitPrice: q.buyPrice,
+              unitLabel: '文',
+              maxQty: Math.max(1, Math.min(99, Math.floor(money / q.buyPrice))),
+              actionVerb: '进货',
+              onConfirm(qty) {
+                const res = buyRegionalTradeGood(state, itemId, qty);
+                if (res && res.ok) {
+                  ui.qtyKey = null;
+                  commitKeepModal(ctx, res.msg);
+                  api.refresh();
+                } else {
+                  toast(ctx, (res && res.msg) || '没进成货。');
+                }
+              },
+              onClose() { ui.qtyKey = null; api.refresh(); },
+            });
+          }
+        } else if (kind === 'tsell') {
+          const q = getTradeQuote(itemId, region.id);
+          const maxQty = getItemQty(state, itemId);
+          const picker = body.querySelector(`[data-testid="trade-sell-qty-picker-${itemId}"]`);
+          if (q && maxQty > 0 && picker) {
+            bindQtyPicker(picker, {
+              unitPrice: q.sellHere,
+              unitLabel: '文',
+              maxQty,
+              actionVerb: '卖出',
+              onConfirm(qty) {
+                const res = sellMarketItem(state, itemId, qty);
+                if (res && res.ok) {
+                  ui.qtyKey = null;
+                  commitKeepModal(ctx, res.msg);
+                  api.refresh();
+                } else {
+                  toast(ctx, (res && res.msg) || '没卖出去。');
+                }
+              },
+              onClose() { ui.qtyKey = null; api.refresh(); },
+            });
+          }
+        } else if (kind === 'stall') {
+          const item = getItemById(itemId);
+          const maxQty = getItemQty(state, itemId);
+          const p = item && item.category === 'trade' && item.sellPrices
+            ? Math.max(1, Number(item.sellPrices[region.id] || Math.floor(Number(item.price) * 0.68)))
+            : Math.max(1, Math.floor(Number((item && item.price) || 1) * 0.68));
+          const picker = body.querySelector(`[data-testid="stall-sell-qty-picker-${itemId}"]`);
+          if (item && maxQty > 0 && picker) {
+            bindQtyPicker(picker, {
+              unitPrice: p,
+              unitLabel: '文',
+              maxQty,
+              actionVerb: '摆摊卖',
+              onConfirm(qty) {
+                const res = sellAtStall(state, itemId, qty);
+                if (res && res.ok) {
+                  ui.qtyKey = null;
+                  commitKeepModal(ctx, res.msg);
+                  api.refresh();
+                } else {
+                  toast(ctx, (res && res.msg) || '没卖出去。');
+                }
+              },
+              onClose() { ui.qtyKey = null; api.refresh(); },
+            });
+          }
+        }
+      }
 
       body.querySelectorAll('[data-earn-do]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -3459,19 +3651,28 @@ function renderSectTab(state, el, ctx) {
     `;
     const shopRows = filteredShop.map((entry) => {
       const info = resolveShopEntry(entry);
-      const enough = (Number(player.sectContrib) || 0) >= Number(entry.cost || 0);
+      const contrib = Number(player.sectContrib) || 0;
+      const cost = Number(entry.cost || 0);
+      const enough = contrib >= cost;
+      const canBatch = entry.kind !== 'skill' && enough && cost > 0;
+      const maxAff = canBatch ? Math.max(1, Math.min(99, Math.floor(contrib / cost))) : 1;
+      const pickerOpen = canBatch && sectShopQtyId === entry.id;
       return `
-        <div class="ledger-row">
-          <div class="row-main" style="display:flex;gap:8px;align-items:flex-start;">
-            <img class="item-img" src="${esc(info.icon)}" alt="${esc(info.name)}" style="width:38px;height:38px;flex:0 0 auto;border:1px solid var(--line);" />
-            <div style="min-width:0;">
-              <div class="row-title">${esc(info.name)} <span class="${rarityClass(info.rarity)} small">${rarityLabel(info.rarity)}</span></div>
-              <div class="row-sub">${esc(info.desc || '')}</div>
+        <div class="qty-row-wrap">
+          <div class="ledger-row">
+            <div class="row-main" style="display:flex;gap:8px;align-items:flex-start;">
+              <img class="item-img" src="${esc(info.icon)}" alt="${esc(info.name)}" style="width:38px;height:38px;flex:0 0 auto;border:1px solid var(--line);" />
+              <div style="min-width:0;">
+                <div class="row-title">${esc(info.name)} <span class="${rarityClass(info.rarity)} small">${rarityLabel(info.rarity)}</span></div>
+                <div class="row-sub">${esc(info.desc || '')}</div>
+              </div>
+            </div>
+            <div class="row-side-stack">
+              <button type="button" class="btn btn-sm" data-testid="sect-shop-${entry.kind}-${entry.id}" data-shop-kind="${entry.kind}" data-shop-id="${entry.id}" ${enough ? '' : 'disabled'}>${entry.cost} 贡献</button>
+              ${canBatch ? `<button type="button" class="btn btn-sm btn-ghost" data-testid="sect-shop-qty-open-${entry.id}" data-sect-shop-qty-open="${entry.id}">${pickerOpen ? '收起' : '自选'}</button>` : ''}
             </div>
           </div>
-          <div class="row-side">
-            <button type="button" class="btn btn-sm" data-testid="sect-shop-${entry.kind}-${entry.id}" data-shop-kind="${entry.kind}" data-shop-id="${entry.id}" ${enough ? '' : 'disabled'}>${entry.cost} 贡献</button>
-          </div>
+          ${pickerOpen ? renderQtyPickerHtml({ prefix: 'sect-shop', id: entry.id, unitPrice: cost, unitLabel: ' 贡献', maxQty: maxAff, initQty: Math.min(2, maxAff), mode: 'buy', actionVerb: '兑换' }) : ''}
         </div>
       `;
     }).join('');
@@ -3531,9 +3732,47 @@ function renderSectTab(state, el, ctx) {
       const next = btn.getAttribute('data-sect-shop-cat');
       if (!next || next === sectShopCat) return;
       sectShopCat = next;
+      sectShopQtyId = null;
       renderSectTab(state, el, ctx);
     });
   });
+
+  el.querySelectorAll('[data-sect-shop-qty-open]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('data-sect-shop-qty-open');
+      sectShopQtyId = sectShopQtyId === next ? null : next;
+      renderSectTab(state, el, ctx);
+    });
+  });
+
+  if (sectShopQtyId) {
+    const current = getSect(state.player.sectId);
+    const raw = current ? (current.shopItems || []).find((row) => row.kind !== 'skill' && row.id === sectShopQtyId) : null;
+    const picker = el.querySelector(`[data-testid="sect-shop-qty-picker-${sectShopQtyId}"]`);
+    if (raw && picker) {
+      const cost = Number(raw.cost || 0);
+      const maxAff = cost > 0 ? Math.max(1, Math.min(99, Math.floor((Number(player.sectContrib) || 0) / cost))) : 1;
+      bindQtyPicker(picker, {
+        unitPrice: cost,
+        unitLabel: ' 贡献',
+        maxQty: maxAff,
+        actionVerb: '兑换',
+        onConfirm(qty) {
+          const res = buySectShopItem(state, raw, qty);
+          if (res.ok) {
+            sectShopQtyId = null;
+            commit(ctx, res.msg);
+          } else {
+            toast(ctx, res.msg);
+          }
+        },
+        onClose() {
+          sectShopQtyId = null;
+          renderSectTab(state, el, ctx);
+        },
+      });
+    }
+  }
 
   if (sectSubTab === 'cases') {
     bindCasesHandlers(el, state, ctx);
@@ -4117,7 +4356,7 @@ function classifyMarketEntry(entry) {
 }
 
 function openMarketModal(ctx) {
-  const ui = { error: '', cat: 'all' };
+  const ui = { error: '', cat: 'all', qtyKey: null };
   ctx.openModal({
     title: '坊市',
     testid: 'market-modal',
@@ -4180,25 +4419,34 @@ function openMarketModal(ctx) {
         }
         const soldOut = !isSkill && Number(entry.stock) <= 0;
         const disabled = already || tooPoor || soldOut || Boolean(aptBlocked);
+        const maxBuyable = (!isSkill && !disabled && Number(entry.price) > 0)
+          ? Math.min(Number(entry.stock) || 0, Math.floor(money / Number(entry.price)))
+          : 0;
+        const canPickQty = !isSkill && !disabled && Number(entry.stock) > 1 && maxBuyable >= 1;
+        const pickerOpen = canPickQty && ui.qtyKey === `buy:${entry.id}`;
         const slotText = isSkill ? `功法·${SLOT_LABEL[entry.slot] || entry.slot}` : '';
         const ownedQty = !isSkill ? getItemQty(state, entry.id) : 0;
         const metaRight = isSkill
           ? (already ? ' · 已学会' : (aptBlocked ? ' · 资质未达' : ''))
           : ` · 余货 ${Number(entry.stock) || 0} · 已有 ${ownedQty}`;
         return `
-          <div class="ledger-row" data-testid="market-stock-${esc(entry.id)}">
-            <div class="row-main" style="display:flex;gap:8px;align-items:flex-start;">
-              <img class="item-img" src="${esc(entry.icon)}" alt="${esc(entry.name)}" style="width:40px;height:40px;flex:0 0 auto;border:1px solid var(--line);" />
-              <div style="min-width:0;">
-                <div class="row-title">${esc(entry.name)} <span class="${rarityClass(entry.rarity)} small">${rarityLabel(entry.rarity)}</span>${slotText ? ` <span class="small primary">${slotText}</span>` : ''}</div>
-                <div class="row-sub">${esc(entry.desc || '')}</div>
-                ${passiveHint ? `<div class="row-sub primary">${esc(passiveHint)}${aptBlocked ? ` · <span class="cinnabar">${esc(aptBlocked)}</span>` : ''}</div>` : ''}
-                <div class="row-sub num">${entry.price}文${metaRight}</div>
+          <div class="qty-row-wrap">
+            <div class="ledger-row" data-testid="market-stock-${esc(entry.id)}">
+              <div class="row-main" style="display:flex;gap:8px;align-items:flex-start;">
+                <img class="item-img" src="${esc(entry.icon)}" alt="${esc(entry.name)}" style="width:40px;height:40px;flex:0 0 auto;border:1px solid var(--line);" />
+                <div style="min-width:0;">
+                  <div class="row-title">${esc(entry.name)} <span class="${rarityClass(entry.rarity)} small">${rarityLabel(entry.rarity)}</span>${slotText ? ` <span class="small primary">${slotText}</span>` : ''}</div>
+                  <div class="row-sub">${esc(entry.desc || '')}</div>
+                  ${passiveHint ? `<div class="row-sub primary">${esc(passiveHint)}${aptBlocked ? ` · <span class="cinnabar">${esc(aptBlocked)}</span>` : ''}</div>` : ''}
+                  <div class="row-sub num">${entry.price}文${metaRight}</div>
+                </div>
+              </div>
+              <div class="row-side-stack">
+                <button type="button" class="btn btn-sm ${disabled ? 'btn-ghost' : ''}" data-testid="market-buy-${esc(entry.id)}" data-buy="${esc(entry.id)}" ${disabled ? 'disabled' : ''}>${soldOut ? '已售罄' : '买下'}</button>
+                ${canPickQty ? `<button type="button" class="btn btn-sm btn-ghost" data-testid="market-qty-open-${esc(entry.id)}" data-mkt-qty-open="buy:${esc(entry.id)}">${pickerOpen ? '收起' : '自选'}</button>` : ''}
               </div>
             </div>
-            <div class="row-side">
-              <button type="button" class="btn btn-sm ${disabled ? 'btn-ghost' : ''}" data-testid="market-buy-${esc(entry.id)}" data-buy="${esc(entry.id)}" ${disabled ? 'disabled' : ''}>${soldOut ? '已售罄' : '买下'}</button>
-            </div>
+            ${pickerOpen ? renderQtyPickerHtml({ prefix: 'market-buy', id: entry.id, unitPrice: Number(entry.price), unitLabel: '文', maxQty: maxBuyable, initQty: Math.min(5, maxBuyable), mode: 'buy', actionVerb: '买下' }) : ''}
           </div>
         `;
       }).join('');
@@ -4209,18 +4457,23 @@ function openMarketModal(ctx) {
         const price = item.category === 'trade' && item.sellPrices
           ? Math.max(1, Number(item.sellPrices[region.id] || Math.floor((Number(item.price) || 1) * 0.75)))
           : Math.max(1, Math.floor((Number(item.price) || 1) * 0.55));
+        const pickerOpen = row.qty > 1 && ui.qtyKey === `sell:${item.id}`;
         return `
-          <div class="ledger-row" data-testid="market-sell-row-${esc(item.id)}">
-            <div class="row-main" style="display:flex;gap:8px;align-items:center;">
-              <img class="item-img" src="${esc(item.icon)}" alt="${esc(item.name)}" style="width:36px;height:36px;flex:0 0 auto;border:1px solid var(--line);" />
-              <div style="min-width:0;">
-                <div class="row-title">${esc(item.name)} <span class="num small muted">×${row.qty}</span></div>
-                <div class="row-sub num">回收价 ${price}文</div>
+          <div class="qty-row-wrap">
+            <div class="ledger-row" data-testid="market-sell-row-${esc(item.id)}">
+              <div class="row-main" style="display:flex;gap:8px;align-items:center;">
+                <img class="item-img" src="${esc(item.icon)}" alt="${esc(item.name)}" style="width:36px;height:36px;flex:0 0 auto;border:1px solid var(--line);" />
+                <div style="min-width:0;">
+                  <div class="row-title">${esc(item.name)} <span class="num small muted">×${row.qty}</span></div>
+                  <div class="row-sub num">回收价 ${price}文</div>
+                </div>
+              </div>
+              <div class="row-side-stack">
+                <button type="button" class="btn btn-sm btn-ghost" data-testid="market-sell-${esc(item.id)}" data-sell="${esc(item.id)}">卖一份</button>
+                ${row.qty > 1 ? `<button type="button" class="btn btn-sm btn-ghost" data-testid="market-sell-qty-open-${esc(item.id)}" data-mkt-qty-open="sell:${esc(item.id)}">${pickerOpen ? '收起' : '自选'}</button>` : ''}
               </div>
             </div>
-            <div class="row-side">
-              <button type="button" class="btn btn-sm btn-ghost" data-testid="market-sell-${esc(item.id)}" data-sell="${esc(item.id)}">卖一份</button>
-            </div>
+            ${pickerOpen ? renderQtyPickerHtml({ prefix: 'market-sell', id: item.id, unitPrice: price, unitLabel: '文', maxQty: row.qty, initQty: row.qty, mode: 'sell', actionVerb: '卖出' }) : ''}
           </div>
         `;
       }).join('') || '<div class="muted small" style="padding:8px 0;">背囊里没有可卖的东西。</div>';
@@ -4242,10 +4495,75 @@ function openMarketModal(ctx) {
           const next = btn.getAttribute('data-market-cat') || 'all';
           if (next === ui.cat) return;
           ui.cat = next;
+          ui.qtyKey = null;
           ui.error = '';
           api.refresh();
         });
       });
+
+      body.querySelectorAll('[data-mkt-qty-open]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const k = btn.getAttribute('data-mkt-qty-open');
+          ui.qtyKey = ui.qtyKey === k ? null : k;
+          api.refresh();
+        });
+      });
+
+      if (ui.qtyKey) {
+        const [kind, itemId] = ui.qtyKey.split(':');
+        if (kind === 'buy') {
+          const entry = stock.find((row) => row.id === itemId && row.kind !== 'skill');
+          const picker = body.querySelector(`[data-testid="market-buy-qty-picker-${itemId}"]`);
+          if (entry && picker) {
+            const maxBuyable = Math.min(Number(entry.stock) || 0, Math.floor(money / Math.max(1, Number(entry.price) || 1)));
+            bindQtyPicker(picker, {
+              unitPrice: Number(entry.price),
+              unitLabel: '文',
+              maxQty: Math.max(1, maxBuyable),
+              actionVerb: '买下',
+              onConfirm(qty) {
+                const res = buyMarketItem(state, itemId, qty);
+                ui.error = res.ok ? '' : (res.msg || '');
+                if (res.ok) {
+                  ui.qtyKey = null;
+                  ctx.render();
+                  ctx.save();
+                }
+                toast(ctx, res.msg);
+                api.refresh();
+              },
+              onClose() { ui.qtyKey = null; api.refresh(); },
+            });
+          }
+        } else if (kind === 'sell') {
+          const item = getItemById(itemId);
+          const maxQty = getItemQty(state, itemId);
+          const picker = body.querySelector(`[data-testid="market-sell-qty-picker-${itemId}"]`);
+          if (item && maxQty > 0 && picker) {
+            const price = item.category === 'trade' && item.sellPrices
+              ? Math.max(1, Number(item.sellPrices[region.id] || Math.floor((Number(item.price) || 1) * 0.75)))
+              : Math.max(1, Math.floor((Number(item.price) || 1) * 0.55));
+            bindQtyPicker(picker, {
+              unitPrice: price,
+              unitLabel: '文',
+              maxQty,
+              actionVerb: '卖出',
+              onConfirm(qty) {
+                const res = sellMarketItem(state, itemId, qty);
+                ui.error = res.ok ? '' : (res.msg || '');
+                if (res.ok) {
+                  ui.qtyKey = null;
+                  ctx.render();
+                  ctx.save();
+                }
+                toast(ctx, res.msg);
+                api.refresh();
+              },
+              onClose() { ui.qtyKey = null; api.refresh(); },
+            });
+          }
+        }
+      }
 
       body.querySelectorAll('[data-buy]').forEach((btn) => {
         btn.addEventListener('click', () => {
