@@ -14,7 +14,7 @@ import {
   pickRandom,
   computeActiveSynergies,
 } from './state.js';
-import { recordMissionProgress } from './world-sim.js';
+import { recordMissionProgress, consumeDays } from './world-sim.js';
 import { buildNpcEnemy } from './npc-social.js';
 import { recordCaseCombatWin, advanceActiveCase } from './cases.js';
 import { checkMartialAscension } from './mortal.js';
@@ -515,25 +515,44 @@ function useCombatItem(session, state, itemId) {
   if (!item || !item.combatUsable) return false;
   if (getItemQty(state, itemId) <= 0) return false;
   const player = session.player;
-  const hpAfter = item.healHp
-    ? Math.min(player.hpMax, player.hp + Number(item.healHp))
-    : player.hp;
-  const mpAfter = item.healMp
-    ? Math.min(player.mpMax, player.mp + Number(item.healMp))
-    : player.mp;
-  if (hpAfter <= player.hp && mpAfter <= player.mp && !item.clearDebt) return false;
+  const hpHeal = (Number(item.healHp) || 0) + Math.round(player.hpMax * (Number(item.healHpPct) || 0));
+  const mpHeal = (Number(item.healMp) || 0) + Math.round(player.mpMax * (Number(item.healMpPct) || 0));
+  const hpAfter = hpHeal > 0 ? Math.min(player.hpMax, player.hp + hpHeal) : player.hp;
+  const mpAfter = mpHeal > 0 ? Math.min(player.mpMax, player.mp + mpHeal) : player.mp;
+  const hasDebuff = Boolean(item.cleanse && ((Number(player.status.bleed) || 0) > 0 || (Number(player.status.poison) || 0) > 0));
+  const hasTox = Boolean(item.clearToxicity && (Number(state.player.pillToxicity) || 0) > 0);
+  const hasInj = Boolean(item.cureInjury && (Number(state.player.injuryDays) || 0) > 0);
+  if (hpAfter <= player.hp && mpAfter <= player.mp && !item.clearDebt && !hasDebuff && !item.grantFocus && !hasTox && !hasInj) return false;
 
   removeItem(state, itemId, 1);
   const healedHp = hpAfter - player.hp;
   const healedMp = mpAfter - player.mp;
   player.hp = hpAfter;
   player.mp = mpAfter;
+  if (item.cleanse) {
+    player.status.bleed = 0;
+    player.status.poison = 0;
+  }
+  if (item.grantFocus) {
+    player.status.focus = 1;
+    session.thunderCharge = Math.min(3, (Number(session.thunderCharge) || 0) + 1);
+  }
+  if (item.clearToxicity) {
+    state.player.pillToxicity = Math.max(0, Math.round((Number(state.player.pillToxicity) || 0) - Number(item.clearToxicity)));
+  }
+  if (item.cureInjury && (Number(state.player.injuryDays) || 0) > 0) {
+    state.player.injuryDays = 0;
+  }
   if (item.debtCost) {
     state.player.debt = (Number(state.player.debt) || 0) + Number(item.debtCost);
   }
   const parts = [];
   if (healedHp > 0) parts.push(`气血回${healedHp}`);
   if (healedMp > 0) parts.push(`灵力回${healedMp}`);
+  if (hasDebuff) parts.push('净除流血水毒');
+  if (item.grantFocus) parts.push('当场蓄势·雷荷+1');
+  if (hasTox) parts.push(`排毒${item.clearToxicity}`);
+  if (hasInj) parts.push('重伤已愈');
   addLog(
     session,
     `${player.name}掏出${item.name}服下，${parts.join('，') || '气息稳了些'}。`,
@@ -1008,11 +1027,23 @@ function settleCombat(session, state) {
   };
 
   if (session.status === 'won' && kind !== 'spar' && kind !== 'tribulation') {
-    const expGain = Math.max(0, Math.round((Number(enemy.expReward) || 0) * derived.expMul));
+    const enemyRealm = Math.max(0, Number(enemy.realmIdx) || 0);
+    const playerRealm = Math.max(0, Number(player.realmIdx) || 0);
+    const realmDiff = enemyRealm - playerRealm;
+    const fightExpMul = realmDiff >= 0 ? 1.25 : (realmDiff === -1 ? 1 : 0.6);
+    const fightMoneyMul = realmDiff >= 0 ? 1.3 : (realmDiff === -1 ? 1 : 0.6);
+    const toxClearAmt = realmDiff >= 0 ? (enemy.isBoss ? 18 : 12) : (realmDiff === -1 ? 8 : 4);
+    const tBefore = Math.max(0, Math.round(Number(player.pillToxicity) || 0));
+    if (tBefore > 0) {
+      player.pillToxicity = Math.max(0, tBefore - toxClearAmt);
+      rewards.toxCleared = tBefore - player.pillToxicity;
+    }
+
+    const expGain = Math.max(0, Math.round((Number(enemy.expReward) || 0) * derived.expMul * fightExpMul));
     const mpMaxNow = Math.max(0, Math.round(Number(derived.mpMax) || 0));
     session.player.mpMax = mpMaxNow;
     session.player.mp = Math.max(0, Math.min(mpMaxNow, Number(session.player.mp) || 0));
-    const moneyGain = Math.max(0, Math.round((Number(enemy.moneyReward) || 0) * derived.lootMul));
+    const moneyGain = Math.max(0, Math.round((Number(enemy.moneyReward) || 0) * derived.lootMul * fightMoneyMul));
     let shardGain = 0;
     const shardChance = Math.min(
       0.98,
@@ -1201,51 +1232,95 @@ function settleCombat(session, state) {
     } else if (kind !== 'spar') {
       const moneyBefore = Number(player.money) || 0;
       const isMortalDefeat = player.isMortal === true;
+      const isBossFight = Boolean(enemy.isBoss || kind === 'boss');
+      const moneyPct = isMortalDefeat ? 0.15 : (isBossFight ? 0.25 : 0.2);
       const moneyLost = Math.min(
         moneyBefore,
-        isMortalDefeat
-          ? Math.max(2, Math.round(moneyBefore * 0.1))
-          : Math.max(5, Math.round(moneyBefore * 0.1)),
+        Math.max(isMortalDefeat ? 4 : 15, Math.round(moneyBefore * moneyPct)),
       );
       player.money = Math.max(0, moneyBefore - moneyLost);
       session.player.hp = 1;
-      if (!isMortalDefeat) player.regionId = 'yongning';
       rewards.moneyLost = moneyLost;
+
+      if (!isMortalDefeat) {
+        const expBefore = Math.max(0, Number(player.exp) || 0);
+        const expPct = isBossFight ? 0.15 : 0.12;
+        const expLost = Math.round(expBefore * expPct);
+        if (expLost > 0) {
+          player.exp = Math.max(0, expBefore - expLost);
+          rewards.expLost = expLost;
+        }
+        consumeDays(state, 5);
+        player.injuryDays = Math.max(Number(player.injuryDays) || 0, 15);
+        rewards.injuryDays = 15;
+
+        if (Math.random() < 0.35 && Array.isArray(player.inventory)) {
+          const droppable = player.inventory.filter((row) => {
+            if (!row || !row.id || (Number(row.qty) || 0) <= 0) return false;
+            if (row.id.startsWith('mat_') || row.id === 'sect_recommend_token' || row.id === 'yinqi_broken_page') return false;
+            const it = getItemById(row.id);
+            return it && (it.category === 'material' || it.category === 'trade');
+          });
+          if (droppable.length > 0) {
+            const pick = pickRandom(droppable);
+            const pItem = getItemById(pick.id);
+            if (removeItem(state, pick.id, 1)) {
+              rewards.droppedItemName = pItem ? pItem.name : pick.id;
+            }
+          }
+        }
+        player.regionId = 'yongning';
+      } else {
+        consumeDays(state, 3);
+        player.injuryDays = Math.max(Number(player.injuryDays) || 0, 6);
+        rewards.injuryDays = 6;
+      }
+
       const npc = getNpcById(state, session.npcId);
       if (npc && kind === 'kill_npc') {
         npc.affinity = Math.max(0, (Number(npc.affinity) || 0) - 25);
         npc.relation = '仇敌';
       }
+      const penParts = [`丢了${moneyLost}文`];
+      if (rewards.expLost > 0) penParts.push(`散了${rewards.expLost}修为`);
+      if (rewards.droppedItemName) penParts.push(`遗落${rewards.droppedItemName}×1`);
       if (isMortalDefeat) {
         addLog(
           session,
-          `${player.name}没顶住，跌坐在${enemy.name}脚边，丢了${moneyLost}文，缓了半晌才撑着膝盖站起来。`,
+          `${player.name}没顶住，跌坐在${enemy.name}脚边，${penParts.join('、')}，带伤歇了3天缓过气。`,
           'system',
           { kind: 'defeat' },
         );
         addChronicle(
           state,
           '战斗',
-          `${player.name}在${enemy.name}手下吃了败仗，丢了${moneyLost}文，就地喘了半晌，扶着墙才站起。`,
+          `${player.name}在${enemy.name}手下吃了败仗，${penParts.join('、')}。`,
         );
       } else {
         addLog(
           session,
-          `${player.name}没顶住，丢了${moneyLost}文，带1点血逃回永宁州城。`,
+          `${player.name}没顶住，${penParts.join('、')}，耗5天逃回永宁州城养伤（重伤虚弱15天）。`,
           'system',
           { kind: 'defeat' },
         );
         addChronicle(
           state,
           '战斗',
-          `${player.name}在${enemy.name}手下吃了败仗，丢了${moneyLost}文，带1点血逃回永宁州城。`,
+          `${player.name}在${enemy.name}手下吃了败仗，${penParts.join('、')}，逃回永宁州城重伤15天。`,
         );
       }
     }
   }
 
   if (session.status === 'fled' && kind !== 'spar') {
-    addLog(session, `${player.name}从${enemy.name}面前抽身退走。`, 'system', { kind: 'flee' });
+    const moneyBefore = Number(player.money) || 0;
+    const fleeCost = Math.min(moneyBefore, 40, Math.round(moneyBefore * 0.05));
+    if (fleeCost > 0) {
+      player.money = Math.max(0, moneyBefore - fleeCost);
+      rewards.moneyLost = fleeCost;
+    }
+    consumeDays(state, 1);
+    addLog(session, `${player.name}从${enemy.name}面前抽身退走（耗1天${fleeCost > 0 ? `，丢了${fleeCost}文` : ''}）。`, 'system', { kind: 'flee' });
     addChronicle(state, '战斗', `${player.name}与${enemy.name}照面后抽身退走。`);
   }
 

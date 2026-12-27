@@ -280,6 +280,10 @@ function runMonth(state, events) {
   clock.totalMonths = (Number(clock.totalMonths) || 0) + 1;
   if (!state.world || typeof state.world !== 'object') state.world = {};
   if (!Array.isArray(state.world.eventsSeen)) state.world.eventsSeen = [];
+  state.world.earnJobsThisMonth = 0;
+  if (state.player && Number(state.player.pillToxicity) > 0) {
+    state.player.pillToxicity = Math.max(0, Math.round(Number(state.player.pillToxicity) - 8));
+  }
 
   const auctionOpen = clock.month === 3 || clock.month === 9;
   const wasOpen = Boolean(state.world.auctionOpen);
@@ -532,25 +536,26 @@ export function eatHotMeal(state) {
     return { ok: false, msg: '肚皮滚圆，吃不下第二碗了。' };
   }
   const money = Number(player.money) || 0;
-  if (money >= 6) {
-    player.money = money - 6;
+  if (money >= 12) {
+    const hpAdd = Math.max(15, Math.round(derived.hpMax * 0.1));
+    player.money = money - 12;
     player.satiety = Math.min(100, curSat + 55);
-    player.hp = Math.min(derived.hpMax, (Number(player.hp) || 0) + 15);
+    player.hp = Math.min(derived.hpMax, (Number(player.hp) || 0) + hpAdd);
     clampPlayerVitals(state);
-    const msg = '花6文在摊上扒了碗热汤面，额头冒出微汗，饱腹+55，气血+15。';
+    const msg = `花12文在摊上扒了碗热汤面，额头冒出微汗，饱腹+55，气血+${hpAdd}。`;
     addChronicle(state, '我', msg);
-    return { ok: true, free: false, cost: 6, msg, satiety: player.satiety, hp: player.hp };
+    return { ok: true, free: false, cost: 12, msg, satiety: player.satiety, hp: player.hp };
   }
   if (curSat < 35) {
     consumeDays(state, 1);
     player.satiety = Math.min(100, Math.max(player.satiety, curSat) + 35);
     player.hp = Math.min(derived.hpMax, (Number(player.hp) || 0) + 5);
     clampPlayerVitals(state);
-    const msg = '兜里摸不出六个铜板，只好去庙门口讨了碗稀粥勉强垫肚，耗1天，饱腹+35，气血+5。';
+    const msg = '兜里摸不出十二个铜板，只好去庙门口讨了碗稀粥勉强垫肚，耗1天，饱腹+35，气血+5。';
     addChronicle(state, '我', msg);
     return { ok: true, free: true, cost: 0, msg, satiety: player.satiety, hp: player.hp };
   }
-  return { ok: false, msg: '买碗热面要6文，钱袋不够。' };
+  return { ok: false, msg: '买碗热面要12文，钱袋不够。' };
 }
 
 export function selectSite(state, siteId) {
@@ -570,6 +575,9 @@ export function consumeDays(state, days) {
 
   const clock = state.clock;
   clock.totalDays = (Number(clock.totalDays) || 0) + total;
+  if (state.player && Number(state.player.injuryDays) > 0) {
+    state.player.injuryDays = Math.max(0, Math.round(Number(state.player.injuryDays) - total));
+  }
   const matured = tickCavePlots(state, total);
 
   let remaining = total;
@@ -1030,6 +1038,25 @@ export function restAndRecover(state, opts = {}) {
   }
 
   const { rolledMonth, monthEvents, survivalNote } = consumeDays(state, days);
+  let toxCleared = 0;
+  let injuryHealed = false;
+  if (source === 'cave') {
+    const tBefore = Math.max(0, Math.round(Number(player.pillToxicity) || 0));
+    player.pillToxicity = Math.max(0, tBefore - 10);
+    toxCleared = tBefore - player.pillToxicity;
+    if ((Number(player.injuryDays) || 0) > 0) {
+      player.injuryDays = 0;
+      injuryHealed = true;
+    }
+  } else if (site && site.isSafe) {
+    const tBefore = Math.max(0, Math.round(Number(player.pillToxicity) || 0));
+    player.pillToxicity = Math.max(0, tBefore - 6);
+    toxCleared = tBefore - player.pillToxicity;
+    if ((Number(player.injuryDays) || 0) > 0) {
+      player.injuryDays = Math.max(0, Math.round(Number(player.injuryDays) - 5));
+      if (player.injuryDays === 0) injuryHealed = true;
+    }
+  }
   const afterDerived = computeDerivedStats(state);
   const hpBefore = Math.max(0, Number(player.hp) || 0);
   const mpBefore = Math.max(0, Number(player.mp) || 0);
@@ -1058,6 +1085,8 @@ export function restAndRecover(state, opts = {}) {
   const parts = [];
   if (hpGain > 0) parts.push(`气血+${hpGain}`);
   if (!isMortal && mpGain > 0) parts.push(`灵力+${mpGain}`);
+  if (toxCleared > 0) parts.push(`排毒${toxCleared}`);
+  if (injuryHealed) parts.push('重伤已愈');
   const msg = `在${placeLabel}调息${days}天，${parts.join('、') || '气息平复了些'}。${survivalNote ? `（${survivalNote}）` : ''}`;
   addChronicle(state, '我', `${player.name}${msg}`);
   return {
@@ -1983,7 +2012,7 @@ export function sellMarketItem(state, itemId, qty = 1) {
   }
   const priceEach = item.category === 'trade' && item.sellPrices
     ? Math.max(1, Number(item.sellPrices[region.id] || Math.floor(Number(item.price) * 0.75)))
-    : Math.max(1, Math.floor(Number(item.price) * 0.65));
+    : Math.max(1, Math.floor(Number(item.price) * 0.55));
   const total = priceEach * amount;
   player.money = (Number(player.money) || 0) + total;
   if (getItemQty(state, itemId) <= 0) {
@@ -2066,7 +2095,7 @@ export function sellAtStall(state, itemId, qty = 1) {
   removeItem(state, itemId, amount);
   const priceEach = item.category === 'trade' && item.sellPrices
     ? Math.max(1, Number(item.sellPrices[region.id] || Math.floor(Number(item.price) * 0.8)))
-    : Math.max(1, Math.floor(Number(item.price) * 0.8));
+    : Math.max(1, Math.floor(Number(item.price) * 0.68));
   const total = priceEach * amount;
   player.money = (Number(player.money) || 0) + total;
   if (getItemQty(state, itemId) <= 0) {
@@ -2272,7 +2301,19 @@ export function getEarnJobs(state) {
       });
     }
   }
-  return list;
+  const doneThisMonth = Math.max(0, Math.floor(Number(state.world && state.world.earnJobsThisMonth) || 0));
+  const payScale = doneThisMonth < 2 ? 1 : (doneThisMonth < 4 ? 0.65 : 0.35);
+  const quotaNote = doneThisMonth < 2
+    ? `本月第${doneThisMonth + 1}/2单全额`
+    : (doneThisMonth < 4 ? `本月活多衰减65%` : `本月活源饱和35%`);
+  return list.map((job) => ({
+    ...job,
+    payMin: Math.max(1, Math.round(job.payMin * payScale)),
+    payMax: Math.max(1, Math.round(job.payMax * payScale)),
+    payScale,
+    doneThisMonth,
+    quotaNote,
+  }));
 }
 
 export function doEarnJob(state, jobId) {
@@ -2288,6 +2329,8 @@ export function doEarnJob(state, jobId) {
   if (job.hpCost > 0) player.hp = Math.max(1, (Number(player.hp) || 1) - job.hpCost);
 
   const { survivalNote, rolledMonth, monthEvents } = consumeDays(state, job.days);
+  if (!state.world) state.world = {};
+  state.world.earnJobsThisMonth = Math.max(0, Math.floor(Number(state.world.earnJobsThisMonth) || 0)) + 1;
   if (job.foodIncluded) {
     player.satiety = Math.min(100, (Number(player.satiety) || 0) + 25);
   }

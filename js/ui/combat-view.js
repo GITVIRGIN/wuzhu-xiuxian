@@ -365,6 +365,9 @@ export function createCombatController({ rootEl, ctx }) {
       if (r.bossCooldownDays) {
         rows.push(['首领冷却', `${r.bossCooldownDays}天`]);
       }
+      if (Number(r.toxCleared) > 0) {
+        rows.push(['排毒', `-${Number(r.toxCleared)}`]);
+      }
     }
     if (status !== 'won' && r.bossCooldownDays) {
       rows.push(['首领冷却', `${r.bossCooldownDays}天`]);
@@ -373,6 +376,9 @@ export function createCombatController({ rootEl, ctx }) {
       rows.push(['好感', `${r.affinityDelta >= 0 ? '+' : ''}${r.affinityDelta}`]);
     }
     if (Number(r.moneyLost) > 0) rows.push(['丢钱', `${r.moneyLost}文`]);
+    if (Number(r.expLost) > 0) rows.push(['损修为', `-${r.expLost}`]);
+    if (Number(r.injuryDays) > 0) rows.push(['重伤', `${r.injuryDays}天`]);
+    if (r.droppedItemName) rows.push(['遗落', `${r.droppedItemName}×1`]);
     if (r.npcDead) rows.push(['债印', '+1 层']);
     if (kind === 'tribulation' && status === 'won') rows.push(['雷劫', '已过']);
 

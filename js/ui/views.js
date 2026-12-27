@@ -33,6 +33,7 @@ import {
   getDateLabel,
   getRealmLabel,
   getBiguStatus,
+  getPillToxicityInfo,
   computeDerivedStats,
   computeCombatPowerProfile,
   computeActiveSynergies,
@@ -200,6 +201,7 @@ let comprehendSkillId = null;
 let comprehendLockId = null;
 let comprehendPayMode = 'shards';
 let sectSubTab = 'missions';
+let sectShopCat = 'all';
 
 function tagMeta(tagId) {
   if (!tagId || tagId === 'general') return { name: '通用', color: '#5E564C' };
@@ -382,11 +384,16 @@ export function openQuickRecoverModal(ctx, kind = 'hp') {
         `;
       } else if (kind === 'exp') {
         const bt = getBreakthroughInfo(state);
+        const tox = getPillToxicityInfo(player);
         const pct = bt.hasNext && bt.needExp > 0 ? Math.min(100, Math.round((bt.curExp / bt.needExp) * 100)) : 100;
         const rightText = bt.hasNext ? `${bt.curExp} / ${bt.needExp}` : '已至尽头';
+        const effText = tox.blocked ? '已闭脉（暂不可吞丹）' : `${Math.round(tox.expMul * 100)}%`;
+        const toxBarCls = tox.val >= 70 ? 'hp' : (tox.val >= 40 ? 'exp' : 'mp');
         summaryHtml = `
           <div class="progress-line"><span>当前修为（${esc(bt.currentRealmLabel)}）</span><span class="num">${esc(rightText)}</span></div>
           <div class="bar"><div class="bar-fill exp" style="width:${pct}%"></div></div>
+          <div class="progress-line" style="margin-top:8px;"><span>丹毒（${esc(tox.label)} · 药效 ${esc(effText)}）</span><span class="num">${tox.val} / 100</span></div>
+          <div class="bar"><div class="bar-fill ${toxBarCls}" style="width:${Math.min(100, tox.val)}%"></div></div>
         `;
       } else {
         summaryHtml = `
@@ -400,9 +407,9 @@ export function openQuickRecoverModal(ctx, kind = 'hp') {
         .map((row) => ({ item: getItemById(row.id), qty: Number(row.qty) || 0 }))
         .filter(({ item }) => {
           if (!item || !item.usable || item.category === 'breakthrough') return false;
-          if (kind === 'hp') return Number(item.healHp) > 0;
-          if (kind === 'mp') return Number(item.healMp) > 0;
-          if (kind === 'exp') return Number(item.addExp) > 0;
+          if (kind === 'hp') return Number(item.healHp) > 0 || Number(item.healHpPct) > 0 || Boolean(item.cureInjury);
+          if (kind === 'mp') return Number(item.healMp) > 0 || Number(item.healMpPct) > 0;
+          if (kind === 'exp') return Number(item.addExp) > 0 || Number(item.clearToxicity) > 0;
           return Number(item.satiety) > 0 || Number(item.biguDays) > 0;
         });
 
@@ -410,10 +417,24 @@ export function openQuickRecoverModal(ctx, kind = 'hp') {
         ? inventory.map(({ item, qty }) => {
           const eff = [];
           if (item.addExp) eff.push(`修为+${item.addExp}`);
+          if (item.toxicityAdd) eff.push(`丹毒+${item.toxicityAdd}`);
+          if (item.clearToxicity) eff.push(`排毒-${item.clearToxicity}`);
           if (item.satiety) eff.push(`饱腹+${item.satiety}`);
           if (item.biguDays) eff.push(`辟谷+${item.biguDays}天`);
-          if (item.healHp) eff.push(`气血+${item.healHp}`);
-          if (item.healMp) eff.push(`灵力+${item.healMp}`);
+          if (item.healHp || item.healHpPct) {
+            const parts = [];
+            if (item.healHp) parts.push(`${item.healHp}`);
+            if (item.healHpPct) parts.push(`${Math.round(Number(item.healHpPct) * 100)}%气血`);
+            eff.push(`气血+${parts.join('+')}`);
+          }
+          if (item.healMp || item.healMpPct) {
+            const parts = [];
+            if (item.healMp) parts.push(`${item.healMp}`);
+            if (item.healMpPct) parts.push(`${Math.round(Number(item.healMpPct) * 100)}%灵力`);
+            eff.push(`灵力+${parts.join('+')}`);
+          }
+          if (item.cureInjury) eff.push('愈重伤');
+          if (item.cleanse) eff.push('驱负面');
           return `
             <div class="bag-item-row" data-testid="recover-item-${esc(item.id)}">
               <div style="display:flex;gap:8px;align-items:center;min-width:0;flex:1;">
@@ -433,7 +454,7 @@ export function openQuickRecoverModal(ctx, kind = 'hp') {
         ? '<div class="btn-row" style="margin-top:10px;"><button type="button" class="btn btn-block" data-testid="recover-goto-cave">去闭关修炼</button></div>'
         : '';
       const mealBtnHtml = kind === 'satiety' && !bigu.isFasting
-        ? `<div class="btn-row" style="margin-top:10px;"><button type="button" class="btn btn-block" data-testid="recover-eat-meal">${Number(player.money) >= 6 ? '在摊上吃碗热面（6文 · 饱腹+55 / 血+15）' : '去庙口领碗稀粥（免费 · 1天）'}</button></div>`
+        ? `<div class="btn-row" style="margin-top:10px;"><button type="button" class="btn btn-block" data-testid="recover-eat-meal">${Number(player.money) >= 12 ? '在摊上吃碗热面（12文 · 饱腹+55 / 血+10%）' : '去庙口领碗稀粥（免费 · 1天）'}</button></div>`
         : '';
       const shopBtnHtml = region.hasMarket
         ? '<div class="btn-row" style="margin-top:8px;"><button type="button" class="btn btn-ghost btn-block" data-testid="recover-goto-market">去坊市买补给</button></div>'
@@ -652,8 +673,14 @@ function openEarnMoneyModal(ctx) {
       let panelHtml = '';
       if (ui.tab === 'jobs') {
         const jobs = getEarnJobs(state);
+        const doneThisMonth = jobs.length > 0 ? (Number(jobs[0].doneThisMonth) || 0) : Math.max(0, Math.floor(Number(state.world && state.world.earnJobsThisMonth) || 0));
+        const payScalePct = jobs.length > 0 ? Math.round((Number(jobs[0].payScale) || 1) * 100) : (doneThisMonth < 2 ? 100 : (doneThisMonth < 4 ? 65 : 35));
         panelHtml = `
-          <div class="muted small" style="margin-bottom:8px;">收入稳定不看脸。凡人能做地区短工，引气入道后能接高薪私活，随境界涨价。</div>
+          <div class="muted small" style="margin-bottom:6px;">收入稳定不看脸。凡人做短工，引气后能接高薪私活；但每月零活有限，做多了报酬会递减。</div>
+          <div class="tox-box${payScalePct < 100 ? ' warn' : ''}" data-testid="earn-quota-bar">
+            <span>本月零活已做 <b class="num">${doneThisMonth}</b> 单</span>
+            <span class="num">当前报酬倍率 ${payScalePct}%</span>
+          </div>
           <div class="meditate-grid" data-testid="earn-jobs-list">
             ${jobs.map((job) => `
               <div class="meditate-card${job.available ? '' : ' disabled'}" data-testid="earn-job-${esc(job.id)}">
@@ -661,7 +688,7 @@ function openEarnMoneyModal(ctx) {
                   <span class="med-name">${esc(job.name)}</span>
                   <span class="med-exp num">${job.payMin}–${job.payMax} 文</span>
                 </div>
-                <div class="med-meta">${job.days}天${job.hpCost ? ` · 耗血${job.hpCost}` : ''}${job.mpCost ? ` · 耗灵${job.mpCost}` : ''} · ${esc(job.bonusNote || '')}</div>
+                <div class="med-meta">${job.days}天${job.hpCost ? ` · 耗血${job.hpCost}` : ''}${job.mpCost ? ` · 耗灵${job.mpCost}` : ''} · ${esc(job.bonusNote || '')}${job.quotaNote ? ` · ${esc(job.quotaNote)}` : ''}</div>
                 <div class="med-desc">${esc(job.desc)}</div>
                 ${!job.available && job.reason ? `<div class="small cinnabar" style="margin-top:4px;">${esc(job.reason)}</div>` : ''}
                 <div class="btn-row" style="margin-top:6px;">
@@ -712,12 +739,12 @@ function openEarnMoneyModal(ctx) {
           .map((row) => ({ item: getItemById(row.id), qty: Number(row.qty) || 0 }))
           .filter(({ item }) => item && Number(item.price) > 0 && item.category !== 'artifact');
         panelHtml = `
-          <div class="muted small" style="margin-bottom:8px;">花1天摆摊散卖，比坊市直接回收多拿15%（按市价八成，商货按当地行市价）。</div>
+          <div class="muted small" style="margin-bottom:8px;">花1天摆摊散卖，比坊市直接回收多赚一些（按市价六成八，商货按当地行市价）。</div>
           <div class="ledger">
             ${inventory.length > 0 ? inventory.map(({ item, qty }) => {
               const p = item.category === 'trade' && item.sellPrices
-                ? Math.max(1, Number(item.sellPrices[region.id] || Math.floor(Number(item.price) * 0.8)))
-                : Math.max(1, Math.floor(Number(item.price) * 0.8));
+                ? Math.max(1, Number(item.sellPrices[region.id] || Math.floor(Number(item.price) * 0.68)))
+                : Math.max(1, Math.floor(Number(item.price) * 0.68));
               return `
                 <div class="bag-item-row">
                   <div style="min-width:0;flex:1;">
@@ -1217,7 +1244,7 @@ function renderMapTab(state, el, ctx) {
   const mortalWins = Number(mortalState.wins) || 0;
   const mortalJobs = Number(mortalState.jobsDone) || 0;
   const bigu = getBiguStatus(player);
-  const mealLabel = Number(player.money) >= 6 ? '吃口热饭（6文）' : '领碗热粥（免费）';
+  const mealLabel = Number(player.money) >= 12 ? '吃口热饭（12文）' : '领碗热粥（免费）';
   const siteExploreLabel = currentSite ? `搜寻${currentSite.name}` : '四处走动';
 
   const mortalStatusHtml = isMortal && omenStatus
@@ -1806,7 +1833,7 @@ function renderMortalCaveTab(state, el, ctx) {
   const hasAnyClue = hasToken || hasBrokenPage || hasBook;
   const omen = getMortalOmenStatus(state);
   const studyCount = omen.studyCount || 0;
-  const mealLabel = Number(player.money) >= 6 ? '吃口热饭（6文 · 饱腹+55）' : '领碗热粥（免费 · 1天）';
+  const mealLabel = Number(player.money) >= 12 ? '吃口热饭（12文 · 饱腹+55）' : '领碗热粥（免费 · 1天）';
 
   const omenLogsHtml = omen.logs.length > 0
     ? omen.logs.slice(0, 3).map((row) => `<div class="omen-log-item"><strong>${esc(row.title)}：</strong>${esc(row.text)}</div>`).join('')
@@ -2097,12 +2124,22 @@ function renderCaveCultivate(state, el, ctx) {
   const caveInfo = getCaveArrayInfo(state);
   const dwellingLine = `${caveInfo.caveName} · ${caveInfo.name}（修为×${caveInfo.expMul}）`;
 
+  const derivedCave = computeDerivedStats(state);
+  const toxInfo = getPillToxicityInfo(player);
+  const toxCls = toxInfo.val >= 70 ? ' danger' : (toxInfo.val >= 40 ? ' warn' : '');
+  const toxEffectTxt = toxInfo.blocked ? '丹毒闭脉（暂不可吞丹）' : `药效 ${Math.round(toxInfo.expMul * 100)}%`;
+
   el.innerHTML = `
     <div data-testid="cave-cultivate">
       <h2 class="sec-title">闭关修炼 <span class="sec-sub">${esc(getRealmLabel(player.realmIdx, player.stageIdx))} · ${esc(getDateLabel(state.clock))}</span></h2>
       <div class="stat-line"><span class="k">当前居所</span><span class="v">${esc(dwellingLine)}</span></div>
       ${caveInfo.owned && caveInfo.regionName ? `<div class="stat-line"><span class="k">洞府位置</span><span class="v primary">${esc(caveInfo.regionName)}</span></div>` : ''}
       <div class="stat-line"><span class="k">生存状态</span><span class="v">${esc(foodLine)}</span></div>
+      <div class="tox-box${toxCls}" data-testid="cave-toxicity-status">
+        <span>丹毒 <b class="num">${toxInfo.val}/100</b> · ${esc(toxInfo.label)}</span>
+        <span class="num">${esc(toxEffectTxt)}</span>
+      </div>
+      ${derivedCave.injuryNote ? `<div class="injury-banner" data-testid="cave-injury-status">${esc(derivedCave.injuryNote)}</div>` : ''}
       <div class="cave-rest-bar">
         <button type="button" class="btn btn-sm" data-testid="cave-rest-recover">洞府调息 · 回血回灵（3天）</button>
         ${caveInfo.owned && !player.caveRecallLearned && Number(player.realmIdx) >= 2 ? '<button type="button" class="btn btn-sm btn-primary" data-testid="cave-learn-recall">参悟「归府缩地术」（1碎箓）</button>' : ''}
@@ -2962,6 +2999,12 @@ function renderCharacterTab(state, el, ctx) {
       </div>
 
       ${derived.debtPenaltyNote ? `<div class="action-result error"><div class="line">${esc(derived.debtPenaltyNote)}</div></div>` : ''}
+      ${derived.injuryNote ? `<div class="injury-banner" data-testid="char-injury-note">${esc(derived.injuryNote)}</div>` : ''}
+      ${!isMortal && Number(player.pillToxicity) > 0 ? (() => {
+        const tox = getPillToxicityInfo(player);
+        const cls = tox.val >= 70 ? ' danger' : (tox.val >= 40 ? ' warn' : '');
+        return `<div class="tox-box${cls}" data-testid="char-toxicity-note"><span>丹毒 <b class="num">${tox.val}/100</b> · ${esc(tox.label)}</span><span class="num">${tox.blocked ? '已闭脉' : `药效 ${Math.round(tox.expMul * 100)}%`}</span></div>`;
+      })() : ''}
 
       ${!isMortal ? (() => {
         const pp = computeCombatPowerProfile(state);
@@ -3399,7 +3442,22 @@ function renderSectTab(state, el, ctx) {
         </div>
       `;
     }).join('');
-    const shopRows = (sect.shopItems || []).map((entry) => {
+    const allShopItems = sect.shopItems || [];
+    const skillShopCount = allShopItems.filter((e) => e.kind === 'skill').length;
+    const itemShopCount = allShopItems.filter((e) => e.kind !== 'skill').length;
+    const filteredShop = allShopItems.filter((e) => {
+      if (sectShopCat === 'skill') return e.kind === 'skill';
+      if (sectShopCat === 'item') return e.kind !== 'skill';
+      return true;
+    });
+    const sectShopTabsHtml = `
+      <div class="market-tabs" data-testid="sect-shop-tabs">
+        <button type="button" class="market-tab${sectShopCat === 'all' ? ' active' : ''}" data-testid="sect-shop-tab-all" data-sect-shop-cat="all">全部(${allShopItems.length})</button>
+        <button type="button" class="market-tab${sectShopCat === 'skill' ? ' active' : ''}" data-testid="sect-shop-tab-skill" data-sect-shop-cat="skill">功法(${skillShopCount})</button>
+        <button type="button" class="market-tab${sectShopCat === 'item' ? ' active' : ''}" data-testid="sect-shop-tab-item" data-sect-shop-cat="item">丹药器物(${itemShopCount})</button>
+      </div>
+    `;
+    const shopRows = filteredShop.map((entry) => {
       const info = resolveShopEntry(entry);
       const enough = (Number(player.sectContrib) || 0) >= Number(entry.cost || 0);
       return `
@@ -3437,7 +3495,8 @@ function renderSectTab(state, el, ctx) {
       <div class="ledger">${missionRows}</div>
 
       <h2 class="sec-title">藏经阁 <span class="sec-sub">贡献兑换</span></h2>
-      <div class="ledger">${shopRows || '<div class="muted small" style="padding:8px 0;">藏经阁货架空着。</div>'}</div>
+      ${sectShopTabsHtml}
+      <div class="ledger">${shopRows || '<div class="muted small" style="padding:8px 0;">此分类下暂无藏品。</div>'}</div>
     `;
   }
 
@@ -3463,6 +3522,15 @@ function renderSectTab(state, el, ctx) {
       const next = btn.getAttribute('data-sect-sub');
       if (!next || next === sectSubTab) return;
       sectSubTab = next;
+      renderSectTab(state, el, ctx);
+    });
+  });
+
+  el.querySelectorAll('[data-sect-shop-cat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('data-sect-shop-cat');
+      if (!next || next === sectShopCat) return;
+      sectShopCat = next;
       renderSectTab(state, el, ctx);
     });
   });
@@ -4036,8 +4104,20 @@ export function openBreakthroughModal(ctx, opts = {}) {
   });
 }
 
+function classifyMarketEntry(entry) {
+  if (!entry) return 'supply';
+  if (entry.kind === 'skill') return 'gear';
+  const cat = entry.category || '';
+  const id = String(entry.id || '');
+  if (cat === 'trade') return 'trade';
+  if (cat === 'artifact') return 'gear';
+  if (cat === 'herb' || cat === 'seed' || id.startsWith('herb_') || id.startsWith('seed_')) return 'herbs';
+  if (cat === 'breakthrough' || cat === 'cultivation' || id === 'market_yinqi_book' || id === 'juqi_san' || id === 'peiyuan_dan' || id === 'ningyuan_dan') return 'cultivation';
+  return 'supply';
+}
+
 function openMarketModal(ctx) {
-  const ui = { error: '' };
+  const ui = { error: '', cat: 'all' };
   ctx.openModal({
     title: '坊市',
     testid: 'market-modal',
@@ -4052,8 +4132,36 @@ function openMarketModal(ctx) {
       const stock = getMarketStock(state);
       const money = Number(player.money) || 0;
       const learned = Array.isArray(player.learnedSkills) ? player.learnedSkills : [];
+      const inventory = Array.isArray(player.inventory)
+        ? player.inventory.filter((row) => row && row.qty > 0 && getItemById(row.id))
+        : [];
 
-      const stockHtml = stock.map((entry) => {
+      const counts = { all: stock.length, supply: 0, cultivation: 0, herbs: 0, gear: 0, trade: 0, sell: inventory.length };
+      for (const entry of stock) {
+        const c = classifyMarketEntry(entry);
+        counts[c] = (counts[c] || 0) + 1;
+      }
+
+      const catDefs = [
+        { id: 'all', label: `全部(${counts.all})` },
+        { id: 'supply', label: `补给口粮(${counts.supply})` },
+        { id: 'cultivation', label: `修炼破境(${counts.cultivation})` },
+        { id: 'herbs', label: `药材灵种(${counts.herbs})` },
+        { id: 'gear', label: `兵甲功法(${counts.gear})` },
+        { id: 'trade', label: `特产商货(${counts.trade})` },
+        { id: 'sell', label: `回收变卖(${counts.sell})` },
+      ];
+      const tabsHtml = `
+        <div class="market-tabs" data-testid="market-tabs">
+          ${catDefs.map((tab) => `<button type="button" class="market-tab${ui.cat === tab.id ? ' active' : ''}" data-testid="market-tab-${tab.id}" data-market-cat="${tab.id}">${esc(tab.label)}</button>`).join('')}
+        </div>
+      `;
+
+      const filteredStock = ui.cat === 'all'
+        ? stock
+        : (ui.cat === 'sell' ? [] : stock.filter((entry) => classifyMarketEntry(entry) === ui.cat));
+
+      const stockHtml = filteredStock.map((entry) => {
         const isSkill = entry.kind === 'skill';
         const already = isSkill && learned.includes(entry.id);
         const tooPoor = money < Number(entry.price);
@@ -4095,17 +4203,14 @@ function openMarketModal(ctx) {
         `;
       }).join('');
 
-      const inventory = Array.isArray(player.inventory)
-        ? player.inventory.filter((row) => row && row.qty > 0)
-        : [];
       const sellHtml = inventory.map((row) => {
         const item = getItemById(row.id);
         if (!item) return '';
         const price = item.category === 'trade' && item.sellPrices
           ? Math.max(1, Number(item.sellPrices[region.id] || Math.floor((Number(item.price) || 1) * 0.75)))
-          : Math.max(1, Math.floor((Number(item.price) || 1) * 0.65));
+          : Math.max(1, Math.floor((Number(item.price) || 1) * 0.55));
         return `
-          <div class="ledger-row">
+          <div class="ledger-row" data-testid="market-sell-row-${esc(item.id)}">
             <div class="row-main" style="display:flex;gap:8px;align-items:center;">
               <img class="item-img" src="${esc(item.icon)}" alt="${esc(item.name)}" style="width:36px;height:36px;flex:0 0 auto;border:1px solid var(--line);" />
               <div style="min-width:0;">
@@ -4120,15 +4225,27 @@ function openMarketModal(ctx) {
         `;
       }).join('') || '<div class="muted small" style="padding:8px 0;">背囊里没有可卖的东西。</div>';
 
+      const listBodyHtml = ui.cat === 'sell'
+        ? `<h3 class="modal-section">回收变卖</h3><div class="muted small" style="margin-bottom:6px;">坊市按市价五成五回收杂物，特产商货按当地行市价收购。</div><div class="ledger">${sellHtml}</div>`
+        : `<h3 class="modal-section">货架</h3><div class="ledger">${stockHtml || '<div class="muted small" style="padding:8px 0;">此分类眼下无货。</div>'}</div>`;
+
       body.innerHTML = `
         <div class="stat-line"><span class="k">${esc(region.name)}坊市</span><span class="v num">身上 ${money} 文</span></div>
         <div class="muted small" style="margin:4px 0 8px;">坊市只售初阶丹药与绿蓝器物；金丹及以上破境丹、紫橙红功法与四槽神兵须经八州主线、挑战首领、洞府自炼、永宁拍卖、宗门藏经阁或师徒道侣获取。</div>
+        ${tabsHtml}
         ${ui.error ? `<div class="action-result error"><div class="line">${esc(ui.error)}</div></div>` : ''}
-        <h3 class="modal-section">货架</h3>
-        <div class="ledger">${stockHtml}</div>
-        <h3 class="modal-section">回收</h3>
-        <div class="ledger">${sellHtml}</div>
+        ${listBodyHtml}
       `;
+
+      body.querySelectorAll('[data-market-cat]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const next = btn.getAttribute('data-market-cat') || 'all';
+          if (next === ui.cat) return;
+          ui.cat = next;
+          ui.error = '';
+          api.refresh();
+        });
+      });
 
       body.querySelectorAll('[data-buy]').forEach((btn) => {
         btn.addEventListener('click', () => {

@@ -609,6 +609,14 @@ export function ensureV2State(state) {
   if (typeof player.caveRecallLearned !== 'boolean') {
     player.caveRecallLearned = Boolean(player.sectId && Number(player.sectRank) >= 1);
   }
+  if (typeof player.pillToxicity !== 'number' || !Number.isFinite(player.pillToxicity)) {
+    player.pillToxicity = 0;
+  }
+  player.pillToxicity = Math.max(0, Math.min(100, Math.round(player.pillToxicity)));
+  if (typeof player.injuryDays !== 'number' || !Number.isFinite(player.injuryDays)) {
+    player.injuryDays = 0;
+  }
+  player.injuryDays = Math.max(0, Math.round(player.injuryDays));
 
   if (!player.equippedGear || typeof player.equippedGear !== 'object') {
     player.equippedGear = { weapon: null, armor: null, talisman: null, ornament: null };
@@ -737,6 +745,10 @@ export function ensureV2State(state) {
   if (!state.world.marketBought || typeof state.world.marketBought !== 'object' || Array.isArray(state.world.marketBought)) {
     state.world.marketBought = {};
   }
+  if (typeof state.world.earnJobsThisMonth !== 'number' || !Number.isFinite(state.world.earnJobsThisMonth)) {
+    state.world.earnJobsThisMonth = 0;
+  }
+  state.world.earnJobsThisMonth = Math.max(0, Math.floor(state.world.earnJobsThisMonth));
 
   if (!state.cases || typeof state.cases !== 'object') state.cases = {};
   const cases = state.cases;
@@ -1250,6 +1262,13 @@ export function computeDerivedStats(state) {
     bucket.expMul *= 0.6;
     hungryNote = '饥肠辘辘：攻击降一成半，修为效率大减，先找点吃的。';
   }
+  let injuryNote = '';
+  const injuryDays = Math.max(0, Math.round(Number(player.injuryDays) || 0));
+  if (injuryDays > 0) {
+    bucket.hpMax = Math.max(1, Math.round(bucket.hpMax * 0.85));
+    bucket.atk = Math.max(1, Math.round(bucket.atk * 0.85));
+    injuryNote = `重伤虚弱（剩余${injuryDays}天）：气血上限与攻击降一成半，可在洞府调息或服固本丸/清心护脉散疗愈。`;
+  }
   const hasCompanionBonus = Array.isArray(state && state.npcs) && state.npcs.some(
     (npc) => npc && npc.alive !== false && npc.relation === '道侣' && (Number(npc.affinity) || 0) >= 70,
   );
@@ -1267,7 +1286,7 @@ export function computeDerivedStats(state) {
   bucket.affinityMul = Math.round(bucket.affinityMul * 1000) / 1000;
   bucket.tribulationReduce = Math.max(0, Math.min(0.75, Math.round(bucket.tribulationReduce * 1000) / 1000));
 
-  return { ...bucket, debtPenaltyNote, hungryNote, hasCompanionBonus };
+  return { ...bucket, debtPenaltyNote, hungryNote, injuryNote, hasCompanionBonus };
 }
 
 const RARITY_SCORE = { green: 1, blue: 1.6, purple: 2.6, orange: 3.9, red: 5.5 };
@@ -1542,6 +1561,20 @@ export function equipArtifact(state, itemId, slotOrIdx) {
   return { ok: true, msg, slot: targetSlot, previous };
 }
 
+export function getPillToxicityInfo(player) {
+  const val = Math.max(0, Math.min(100, Math.round(Number(player && player.pillToxicity) || 0)));
+  if (val >= 100) {
+    return { val, level: 'full', label: '丹毒闭脉', expMul: 0, btPenalty: 0.22, tribMul: 1.3, blocked: true };
+  }
+  if (val >= 70) {
+    return { val, level: 'heavy', label: '丹毒攻心', expMul: 0.3, btPenalty: 0.15, tribMul: 1.2, blocked: false };
+  }
+  if (val >= 40) {
+    return { val, level: 'mild', label: '丹气积郁', expMul: 0.65, btPenalty: 0.06, tribMul: 1.08, blocked: false };
+  }
+  return { val, level: 'clean', label: '经脉通畅', expMul: 1, btPenalty: 0, tribMul: 1, blocked: false };
+}
+
 export function useItem(state, itemId) {
   if (!state || !state.player) return { ok: false, msg: '没有可用的角色存档。' };
   const item = getItemById(itemId);
@@ -1563,27 +1596,58 @@ export function useItem(state, itemId) {
     };
   }
 
+  const player = state.player;
+  const toxInfo = getPillToxicityInfo(player);
+  if (item.addExp && !item.healHp && !item.healHpPct && !item.healMp && !item.healMpPct && !item.satiety && !item.biguDays && toxInfo.blocked) {
+    return {
+      ok: false,
+      msg: '丹毒闭脉（100/100），此刻再吞修为丹药毫无进益，请先实战斗法、吐纳枯坐或服清心护脉散排毒。',
+    };
+  }
+
   const derived = computeDerivedStats(state);
-  const hpBefore = Number(state.player.hp) || 0;
-  const mpBefore = Number(state.player.mp) || 0;
-  const satBefore = state.player.satiety !== undefined ? Number(state.player.satiety) : 85;
-  const hpAfter = item.healHp ? Math.min(derived.hpMax, hpBefore + Number(item.healHp)) : hpBefore;
-  const mpAfter = item.healMp ? Math.min(derived.mpMax, mpBefore + Number(item.healMp)) : mpBefore;
+  const hpBefore = Number(player.hp) || 0;
+  const mpBefore = Number(player.mp) || 0;
+  const satBefore = player.satiety !== undefined ? Number(player.satiety) : 85;
+  const toxBefore = Math.max(0, Math.round(Number(player.pillToxicity) || 0));
+  const injBefore = Math.max(0, Math.round(Number(player.injuryDays) || 0));
+
+  const hpHealAmt = (Number(item.healHp) || 0) + Math.round(derived.hpMax * (Number(item.healHpPct) || 0));
+  const mpHealAmt = (Number(item.healMp) || 0) + Math.round(derived.mpMax * (Number(item.healMpPct) || 0));
+  const hpAfter = hpHealAmt > 0 ? Math.min(derived.hpMax, hpBefore + hpHealAmt) : hpBefore;
+  const mpAfter = mpHealAmt > 0 ? Math.min(derived.mpMax, mpBefore + mpHealAmt) : mpBefore;
   const satAfter = item.satiety ? Math.min(100, satBefore + Number(item.satiety)) : satBefore;
-  const hasOther = item.addExp || item.clearDebt || item.biguDays;
+  const expGain = item.addExp && !toxInfo.blocked
+    ? Math.max(1, Math.round(Number(item.addExp) * toxInfo.expMul))
+    : 0;
+  const canClearTox = Boolean(item.clearToxicity && toxBefore > 0);
+  const canCureInj = Boolean(item.cureInjury && injBefore > 0);
+  const hasOther = expGain > 0 || item.clearDebt || item.biguDays || canClearTox || canCureInj;
   const changed = hpAfter > hpBefore || mpAfter > mpBefore || satAfter > satBefore || hasOther;
-  if (!changed) return { ok: false, msg: '气血、灵力与饱腹都满了。' };
+  if (!changed) {
+    if (item.addExp && toxInfo.blocked) {
+      return { ok: false, msg: '丹毒闭脉（100/100），先实战斗法、吐纳枯坐或服清心护脉散排毒。' };
+    }
+    return { ok: false, msg: '气血、灵力、饱腹与经脉状态都无须再补。' };
+  }
 
   removeItem(state, itemId, 1);
-  state.player.hp = hpAfter;
-  state.player.mp = mpAfter;
-  if (item.satiety) state.player.satiety = Math.round(satAfter);
+  player.hp = hpAfter;
+  player.mp = mpAfter;
+  if (item.satiety) player.satiety = Math.round(satAfter);
   if (item.biguDays) {
-    state.player.biguDays = Math.max(0, Math.round((Number(state.player.biguDays) || 0) + Number(item.biguDays)));
+    player.biguDays = Math.max(0, Math.round((Number(player.biguDays) || 0) + Number(item.biguDays)));
   }
-  if (item.addExp) state.player.exp = (Number(state.player.exp) || 0) + item.addExp;
-  if (item.clearDebt) state.player.debt = Math.max(0, (Number(state.player.debt) || 0) - item.clearDebt);
-  if (item.debtCost) state.player.debt = (Number(state.player.debt) || 0) + item.debtCost;
+  if (expGain > 0) player.exp = (Number(player.exp) || 0) + expGain;
+  if (item.toxicityAdd && expGain > 0) {
+    player.pillToxicity = Math.max(0, Math.min(100, toxBefore + Number(item.toxicityAdd)));
+  }
+  if (item.clearToxicity) {
+    player.pillToxicity = Math.max(0, Math.round((Number(player.pillToxicity) || 0) - Number(item.clearToxicity)));
+  }
+  if (canCureInj) player.injuryDays = 0;
+  if (item.clearDebt) player.debt = Math.max(0, (Number(player.debt) || 0) - item.clearDebt);
+  if (item.debtCost) player.debt = (Number(player.debt) || 0) + item.debtCost;
   clampPlayerVitals(state);
 
   const parts = [];
@@ -1591,15 +1655,21 @@ export function useItem(state, itemId) {
   if (item.biguDays) parts.push(`辟谷+${item.biguDays}天`);
   if (hpAfter > hpBefore) parts.push(`气血回${hpAfter - hpBefore}`);
   if (mpAfter > mpBefore) parts.push(`灵力回${mpAfter - mpBefore}`);
-  if (item.addExp) parts.push(`修为加${item.addExp}`);
+  if (expGain > 0) parts.push(`修为+${expGain}${toxInfo.expMul < 1 ? `（丹毒折算${Math.round(toxInfo.expMul * 100)}%）` : ''}`);
+  if (item.toxicityAdd && expGain > 0) parts.push(`丹毒+${item.toxicityAdd}`);
+  if (canClearTox) parts.push(`排毒${Math.min(toxBefore, Number(item.clearToxicity))}`);
+  if (canCureInj) parts.push('重伤已愈');
   if (item.clearDebt) parts.push(`债印减${item.clearDebt}`);
   return {
     ok: true,
     msg: `用了${item.name}，${parts.join('，') || '气息稳了些'}。`,
     hpAfter,
     mpAfter,
-    satietyAfter: state.player.satiety,
-    biguDays: state.player.biguDays,
+    expGain,
+    pillToxicity: player.pillToxicity,
+    injuryDays: player.injuryDays,
+    satietyAfter: player.satiety,
+    biguDays: player.biguDays,
   };
 }
 

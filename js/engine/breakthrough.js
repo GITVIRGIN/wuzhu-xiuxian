@@ -10,6 +10,7 @@ import { pickEnemyForRegion } from '../data/enemies.js';
 import {
   getRealmLabel,
   getBiguStatus,
+  getPillToxicityInfo,
   computeDerivedStats,
   syncPlayerPortrait,
   clampPlayerVitals,
@@ -280,17 +281,19 @@ export function getBreakthroughInfo(state, opts = {}) {
   const companionGuard = hasNext ? getCompanionGuardInfo(state) : null;
   const caveInfo = getCaveArrayInfo(state);
   const debt = Math.max(0, Number(player.debt) || 0);
+  const toxicityInfo = getPillToxicityInfo(player);
   const locationRisk = getBreakthroughLocationRisk(state, source, isMajor);
   const isWildDanger = locationRisk.riskLevel === 'high' || locationRisk.riskLevel === 'extreme';
   const minorSuccessRate = (realmIdx === 0 && !isWildDanger)
-    ? 1
+    ? Math.max(0.75, 1 - (toxicityInfo.btPenalty || 0))
     : Math.max(
-      0.35,
+      0.30,
       Math.min(
         0.96,
         0.88 - realmIdx * 0.06 + (Number(caveInfo.level) || 0) * 0.03
           + (mentorGuard ? 0.08 : 0) + (companionGuard ? companionGuard.minorBonus : 0)
           + (locationRisk.minorBonus || 0) - (locationRisk.dangerPenalty || 0)
+          - (toxicityInfo.btPenalty || 0)
           - Math.min(0.25, debt * 0.04),
       ),
     );
@@ -310,6 +313,7 @@ export function getBreakthroughInfo(state, opts = {}) {
     minorSuccessRate,
     minorSuccessPct: Math.round(minorSuccessRate * 100),
     locationRisk,
+    toxicityInfo,
     nextRealmLabel,
     currentRealmLabel: getRealmLabel(realmIdx, stageIdx),
     realmIdx,
@@ -343,8 +347,11 @@ export function getMeditationOptions(state) {
   const ningyuanQty = getItemQty(state, 'ningyuan_dan');
   const shardsQty = Math.max(0, Number(player.shards) || 0);
 
+  const toxInfo = getPillToxicityInfo(player);
+  const medToxMul = Math.max(0.35, toxInfo.blocked ? 0.35 : toxInfo.expMul);
   const mk = (id, name, days, mult, costLabel, hasResource, desc) => {
-    const estExp = Math.max(1, Math.round(days * basePerDay * mult * derived.expMul * arrayMul));
+    const useToxMul = ['juqi', 'peiyuan', 'ningyuan'].includes(id) ? medToxMul : 1;
+    const estExp = Math.max(1, Math.round(days * basePerDay * mult * derived.expMul * arrayMul * useToxMul));
     const foodOk = bigu.isFasting || foodDays >= days;
     return {
       id,
@@ -361,11 +368,11 @@ export function getMeditationOptions(state) {
   };
 
   return [
-    mk('bare', '吐纳枯坐', 5, 1, '免丹药 · 仅耗口粮', true, '不靠外物慢慢熬气，效率偏低，适合穷熬或回血回灵。'),
-    mk('juqi', '服聚气散闭关', 10, 3, `聚气散×1（有${juqiQty}）`, juqiQty >= 1, '炼气期主力闭关法，修为三倍进账。'),
-    mk('peiyuan', '服培元丹闭关', 10, 4.5, `培元丹×1（有${peiyuanQty}）`, peiyuanQty >= 1, '药力浑厚，十日闭关顶寻常月余苦修。'),
-    mk('ningyuan', '服凝元宝丹闭关', 10, 6.5, `凝元宝丹×1（有${ningyuanQty}）`, ningyuanQty >= 1, '元婴及上境主力丹药，十日可抵数月打坐。'),
-    mk('shard', '炼化碎箓闭关', 10, 4, `碎箓×1（有${shardsQty}）`, shardsQty >= 1, '直接炼化天庭残箓里的旧灵机，进境极快。'),
+    mk('bare', '吐纳枯坐', 5, 1, '免丹药 · 排毒15', true, '不靠外物慢慢熬气，同时排出15点丹毒，适合穷熬或排毒。'),
+    mk('juqi', '服聚气散闭关', 10, 3, `聚气散×1（有${juqiQty}）`, juqiQty >= 1, '炼气期主力闭关法，修为三倍进账，丹毒仅+8。'),
+    mk('peiyuan', '服培元丹闭关', 10, 4.5, `培元丹×1（有${peiyuanQty}）`, peiyuanQty >= 1, '药力浑厚，十日闭关顶寻常月余苦修，丹毒+10。'),
+    mk('ningyuan', '服凝元宝丹闭关', 10, 6.5, `凝元宝丹×1（有${ningyuanQty}）`, ningyuanQty >= 1, '元婴及上境主力丹药，十日可抵数月打坐，丹毒+12。'),
+    mk('shard', '炼化碎箓闭关', 10, 4, `碎箓×1（有${shardsQty}）`, shardsQty >= 1, '直接炼化天庭残箓里的旧灵机，进境极快且不积丹毒。'),
   ];
 }
 
@@ -411,11 +418,26 @@ export function meditate(state, modeOrDays = 'bare', opts = {}) {
   const derived = computeDerivedStats(state);
   const caveInfo = getCaveArrayInfo(state);
   const arrayMul = Math.max(1, Number(caveInfo.expMul) || 1);
+  const toxInfo = getPillToxicityInfo(player);
   const perDay = getRealmMedBase(realmIdx) * opt.mult;
-  const expGain = Math.max(1, Math.round(count * perDay * derived.expMul * arrayMul));
+  const medToxMul = ['juqi', 'peiyuan', 'ningyuan'].includes(mode)
+    ? Math.max(0.35, toxInfo.blocked ? 0.35 : toxInfo.expMul)
+    : 1;
+  const expGain = Math.max(1, Math.round(count * perDay * derived.expMul * arrayMul * medToxMul));
 
   const { rolledMonth, monthEvents, survivalNote } = consumeDays(state, count);
   player.exp = (Number(player.exp) || 0) + expGain;
+  let toxNote = '';
+  const toxAddMap = { juqi: 8, peiyuan: 10, ningyuan: 12 };
+  if (mode === 'bare') {
+    const tBefore = Math.max(0, Math.round(Number(player.pillToxicity) || 0));
+    player.pillToxicity = Math.max(0, tBefore - 15);
+    if (tBefore > player.pillToxicity) toxNote = `排毒${tBefore - player.pillToxicity}`;
+  } else if (toxAddMap[mode]) {
+    const tBefore = Math.max(0, Math.round(Number(player.pillToxicity) || 0));
+    player.pillToxicity = Math.min(100, tBefore + toxAddMap[mode]);
+    toxNote = `丹毒+${toxAddMap[mode]}`;
+  }
 
   const afterDerived = computeDerivedStats(state);
   const recoverRatio = Math.min(0.7, 0.025 * count);
@@ -432,7 +454,7 @@ export function meditate(state, modeOrDays = 'bare', opts = {}) {
   const info = getBreakthroughInfo(state);
   const readyToBreak = Boolean(info.hasNext && info.curExp >= info.needExp);
   const ambushEncounter = count >= 10 ? checkKarmaAmbush(state) : null;
-  const msg = `${player.name}${opt.name}${count}天，修为加${expGain}。${survivalNote ? `（${survivalNote}）` : ''}`;
+  const msg = `${player.name}${opt.name}${count}天，修为加${expGain}${toxNote ? `，${toxNote}` : ''}。${survivalNote ? `（${survivalNote}）` : ''}`;
   if (readyToBreak) {
     addChronicle(state, '突破', `${player.name}${opt.name}${count}天，修为圆满，可以试着冲关。`);
   }
@@ -631,7 +653,8 @@ export function attemptBreakthrough(state, method = 'brute', opts = {}) {
     ),
   );
   const methodMult = targetMethod === 'ledger' ? 0.3 : (targetMethod === 'incense' ? 0.45 : 1);
-  const baseDamage = (Number(realm.tribulationDmg) || 20) * (1.6 + info.realmIdx * 0.5) * (Number(risk.tribMul) || 1);
+  const toxTribMul = (info.toxicityInfo && Number(info.toxicityInfo.tribMul)) || 1;
+  const baseDamage = (Number(realm.tribulationDmg) || 20) * (1.6 + info.realmIdx * 0.5) * (Number(risk.tribMul) || 1) * toxTribMul;
   const damage = Math.max(
     1,
     Math.round(baseDamage * (1 - tribReduce) * methodMult - (Number(derived.def) || 0) * 0.35),
