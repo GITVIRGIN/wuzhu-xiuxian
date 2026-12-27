@@ -89,6 +89,12 @@ import {
   submitMissionItemFromBag,
 } from '../engine/world-sim.js';
 import {
+  SECT_TALENT_TIERS,
+  evaluateSectTalent,
+  takeSectTalentExam,
+  canTakeSectTalentExam,
+} from '../engine/sect-talent.js';
+import {
   getBreakthroughInfo,
   getMeditationOptions,
   meditate,
@@ -3103,21 +3109,28 @@ function renderSectTab(state, el, ctx) {
       const region = getRegion(row.regionId);
       const leader = (state.npcs || []).find((npc) => npc && npc.id === row.leaderNpcId);
       const ranksText = (row.ranks || []).map((rank) => `${rank.name}（贡献${rank.contribNeed}）`).join(' → ');
+      const preview = evaluateSectTalent(state, row.id);
+      const mulNote = preview.stipendMul > 1 ? ` · 月俸×${preview.stipendMul}` : '';
       return `
         <div class="ledger-row" style="display:block;" data-testid="sect-item-${row.id}">
           <div class="row-title">${esc(row.name)} <span class="small primary">${esc(rootName(row.rootFocus))}灵根</span></div>
           <div class="row-sub">「${esc(row.motto)}」</div>
           <div class="row-sub">${esc(row.desc)}</div>
           <div class="row-sub">驻地：${esc(region.name)}${leader ? ` · 主事：${esc(leader.name)}` : ''}</div>
+          <div class="sect-preview-box ${esc(preview.tierCode)}" data-testid="sect-preview-${row.id}">
+            <div><span class="sect-tier-badge ${esc(preview.tierCode)}">${esc(preview.shortLabel)}</span><strong>测灵预估：</strong>直授【${esc(preview.rankName)}】${esc(mulNote)}</div>
+            <div class="small muted">${preview.reason ? `依据：${esc(preview.reason)}` : '可入门后修行达标参与测灵考核晋升'}${preview.rewardPreview && preview.rewardPreview.gearName ? ` · 赏${esc(preview.rewardPreview.gearName)}` : ''}</div>
+          </div>
           <div class="row-sub">晋升：${esc(ranksText)}</div>
           <div class="btn-row" style="margin-top:8px;">
-            <button type="button" class="btn btn-primary btn-block" data-testid="sect-join-${row.id}" data-join="${row.id}">拜入${esc(row.name)}</button>
+            <button type="button" class="btn btn-primary" data-testid="sect-join-${row.id}" data-join="${row.id}">拜入${esc(row.name)}</button>
+            <button type="button" class="btn btn-ghost" data-testid="sect-treatment-btn" data-treat-sect="${row.id}">查看四档待遇</button>
           </div>
         </div>
       `;
     }).join('');
     bodyHtml = `
-      <h2 class="sec-title">四大宗门 <span class="sec-sub">择一而入</span></h2>
+      <h2 class="sec-title">四大宗门 <span class="sec-sub">择一而入 · 山门测灵</span></h2>
       <div class="ledger">${listHtml}</div>
     `;
   } else {
@@ -3126,6 +3139,10 @@ function renderSectTab(state, el, ctx) {
     const nextRank = ranks.find((row) => Number(row.rank) === Number(rank.rank) + 1) || null;
     const stipend = getSectStipend(state, sect, rank);
     const nextStipend = nextRank ? getSectStipend(state, sect, nextRank) : null;
+    const examInfo = canTakeSectTalentExam(state);
+    const examEv = examInfo.appraisal;
+    const honorText = player.sectHonorTitle ? ` · ${player.sectHonorTitle}` : '';
+    const stipendMulTag = stipend.talentMul && stipend.talentMul > 1 ? `（天赋×${stipend.talentMul}）` : '';
     const formatStipend = (st) => {
       const parts = [`${st.money || 0}文`];
       if (st.shards > 0) parts.push(`碎箓${st.shards}片`);
@@ -3135,6 +3152,18 @@ function renderSectTab(state, el, ctx) {
       }
       return parts.join(' · ');
     };
+    const examBoxHtml = examInfo.canUpgrade && examEv ? `
+      <div class="sect-exam-box ${esc(examEv.tierCode)}" data-testid="sect-talent-exam-box">
+        <div class="sect-exam-head">
+          <span class="sect-tier-badge ${esc(examEv.tierCode)}">${esc(examEv.shortLabel)}</span>
+          <strong>宗门测灵考核 · 可破格晋升</strong>
+        </div>
+        <div class="small">测灵石已感应到你的资质（${esc(examEv.reason || examEv.shortLabel)}），可直授【${esc(examEv.rankName)}】${examEv.honorTitle ? ` · ${examEv.honorTitle}` : ''}${examEv.stipendMul > 1 ? ` · 月俸×${examEv.stipendMul}` : ''}。</div>
+        <div class="btn-row" style="margin-top:8px;">
+          <button type="button" class="btn btn-primary btn-block" data-testid="sect-talent-exam-btn">参加测灵考核 · 破格晋升</button>
+        </div>
+      </div>
+    ` : '';
     const active = player.activeMission;
     const activeGuide = active ? getSectMissionGuide(state, active) : null;
     const missions = sect.missions || [];
@@ -3233,11 +3262,14 @@ function renderSectTab(state, el, ctx) {
     bodyHtml = `
       <h2 class="sec-title">${esc(sect.name)} <span class="sec-sub">「${esc(sect.motto)}」</span></h2>
       <div class="scene-desc">${esc(sect.desc)}</div>
-      <div class="stat-line"><span class="k">职位</span><span class="v primary">${esc(rank.name)}</span></div>
+      <div class="stat-line"><span class="k">职位</span><span class="v primary">${esc(rank.name)}${esc(honorText)}</span></div>
       <div class="stat-line"><span class="k">贡献</span><span class="v num">${Number(player.sectContrib) || 0}</span></div>
-      <div class="stat-line"><span class="k" style="white-space:nowrap;">月俸</span><span class="v num">${esc(formatStipend(stipend))}</span></div>
+      <div class="stat-line"><span class="k" style="white-space:nowrap;">月俸</span><span class="v num">${esc(formatStipend(stipend))}${esc(stipendMulTag)}</span></div>
       ${nextRank ? `<div class="stat-line"><span class="k" style="white-space:nowrap;">下一职位</span><span class="v">${esc(nextRank.name)}（贡献${nextRank.contribNeed} · ${esc(formatStipend(nextStipend))}）</span></div>` : '<div class="stat-line"><span class="k" style="white-space:nowrap;">下一职位</span><span class="v">已至本门最高位</span></div>'}
+      ${examBoxHtml}
       <div class="btn-row" style="margin-top:8px;">
+        <button type="button" class="btn btn-sm" data-testid="sect-treatment-btn" data-treat-sect="${esc(sect.id)}">天赋待遇一览</button>
+        ${!examInfo.canUpgrade && Number(player.sectRank || 0) < 3 ? '<button type="button" class="btn btn-sm" data-testid="sect-talent-exam-btn">测灵复核</button>' : ''}
         <button type="button" class="btn btn-ghost btn-sm" data-testid="sect-leave">退出宗门</button>
       </div>
 
@@ -3284,10 +3316,37 @@ function renderSectTab(state, el, ctx) {
   el.querySelectorAll('[data-join]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const res = joinSect(state, btn.getAttribute('data-join'));
-      if (res.ok) commit(ctx, res.msg);
-      else toast(ctx, res.msg);
+      if (res.ok) {
+        if (res.appraisal) {
+          commit(ctx, '');
+          openSectAppraisalModal(ctx, res);
+        } else {
+          commit(ctx, res.msg);
+        }
+      } else {
+        toast(ctx, res.msg);
+      }
     });
   });
+
+  el.querySelectorAll('[data-treat-sect]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openSectTreatmentModal(ctx, btn.getAttribute('data-treat-sect'));
+    });
+  });
+
+  const examBtn = el.querySelector('[data-testid="sect-talent-exam-btn"]');
+  if (examBtn) {
+    examBtn.addEventListener('click', () => {
+      const res = takeSectTalentExam(state);
+      if (res.ok) {
+        commit(ctx, '');
+        openSectAppraisalModal(ctx, res);
+      } else {
+        toast(ctx, res.msg);
+      }
+    });
+  }
 
   const leaveBtn = el.querySelector('[data-testid="sect-leave"]');
   if (leaveBtn) {
@@ -4799,6 +4858,80 @@ function openCodexModal(ctx) {
           api.refresh();
         });
       });
+    },
+  });
+}
+
+function openSectAppraisalModal(ctx, res) {
+  if (!ctx || typeof ctx.openModal !== 'function' || !res) return;
+  const ev = res.appraisal || {};
+  const title = res.title || `山门测灵大典 · ${ev.tierLabel || ''}`;
+  const rewards = Array.isArray(res.rewardParts) ? res.rewardParts : [];
+  ctx.openModal({
+    title,
+    testid: 'sect-appraisal-modal',
+    onMount(body, api) {
+      const mulNote = ev.stipendMul && ev.stipendMul > 1 ? ` · 月俸×${ev.stipendMul}` : '';
+      const honorLine = ev.honorTitle
+        ? `<div class="stat-line"><span class="k">圣子封号</span><span class="v cinnabar">${esc(ev.honorTitle)}</span></div>`
+        : '';
+      const rewardHtml = rewards.length > 0
+        ? `<div class="sect-appraisal-rewards"><strong>赐予待遇：</strong><br/>${rewards.map((x) => `· ${esc(x)}`).join('<br/>')}</div>`
+        : (res.isRepeatClaim ? '<div class="sect-appraisal-rewards muted">同档入门赏赐此前已领，本次仅恢复相应职位与名号。</div>' : '');
+      body.innerHTML = `
+        <div class="sect-appraisal-body">
+          <div style="margin-bottom:6px;"><span class="sect-tier-badge ${esc(ev.tierCode || 'bing')}">${esc(ev.tierLabel || '寻常弟子')}</span>${ev.reason ? `<span class="small muted">测灵依据：${esc(ev.reason)}</span>` : ''}</div>
+          <div class="stat-line"><span class="k">拜入宗门</span><span class="v">${esc(ev.sectName || (res.sect && res.sect.name) || '')}</span></div>
+          <div class="stat-line"><span class="k">授受职位</span><span class="v primary">${esc(ev.rankName || res.rankName || '')}${esc(mulNote)}</span></div>
+          ${honorLine}
+          <div class="sect-appraisal-story">${esc(ev.appraisalText || res.appraisalText || '')}</div>
+          ${rewardHtml}
+          <div class="btn-row">
+            <button type="button" class="btn btn-primary btn-block" data-testid="sect-appraisal-ok">领命入座</button>
+          </div>
+        </div>
+      `;
+      const okBtn = body.querySelector('[data-testid="sect-appraisal-ok"]');
+      if (okBtn) okBtn.addEventListener('click', () => api.close());
+    },
+  });
+}
+
+function openSectTreatmentModal(ctx, sectId) {
+  if (!ctx || typeof ctx.openModal !== 'function') return;
+  const state = ctx.getState();
+  const sect = SECTS.find((s) => s.id === sectId) || SECTS[0];
+  const curEval = evaluateSectTalent(state, sect.id);
+  ctx.openModal({
+    title: `${sect.name} · 四档天赋待遇`,
+    testid: 'sect-treatment-modal',
+    onMount(body, api) {
+      const rowsHtml = SECT_TALENT_TIERS.map((tier) => {
+        const isCurrent = tier.rank === curEval.rank;
+        const rankRow = (sect.ranks || []).find((r) => Number(r.rank) === tier.rank);
+        const rankTitle = rankRow ? rankRow.name : '';
+        return `
+          <div class="sect-treatment-row${isCurrent ? ' current' : ''}">
+            <div>
+              <span class="sect-tier-badge ${esc(tier.tierCode)}">${esc(tier.shortLabel)}</span>
+              <strong>${esc(tier.tierLabel)}</strong>
+              ${rankTitle ? `<span class="small primary"> · 直授【${esc(rankTitle)}】</span>` : ''}
+              ${isCurrent ? ' <span class="small cinnabar">（当前预估）</span>' : ''}
+            </div>
+            <div class="small muted" style="margin-top:3px;"><strong>门槛：</strong>${esc(tier.condSummary)}</div>
+            <div class="small" style="margin-top:2px;"><strong>待遇：</strong>${esc(tier.perksSummary)}</div>
+          </div>
+        `;
+      }).join('');
+      body.innerHTML = `
+        <div class="small muted" style="margin-bottom:6px;">山门测灵优先契合本门主修流派（${esc(rootName(sect.rootFocus))}系）。若眼下资质未达更高档位，日后修为、灵根或气运达标后，可随时在「宗门」页参加测灵考核破格晋升。</div>
+        <div>${rowsHtml}</div>
+        <div class="btn-row" style="margin-top:10px;">
+          <button type="button" class="btn btn-block" data-testid="sect-treatment-close">知道了</button>
+        </div>
+      `;
+      const closeBtn = body.querySelector('[data-testid="sect-treatment-close"]');
+      if (closeBtn) closeBtn.addEventListener('click', () => api.close());
     },
   });
 }

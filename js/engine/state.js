@@ -598,6 +598,14 @@ export function ensureV2State(state) {
   player.satiety = Math.max(0, Math.min(100, Math.round(player.satiety)));
   if (typeof player.biguDays !== 'number' || !Number.isFinite(player.biguDays)) player.biguDays = 0;
   player.biguDays = Math.max(0, Math.round(player.biguDays));
+  if (!player.sectTierClaimed || typeof player.sectTierClaimed !== 'object' || Array.isArray(player.sectTierClaimed)) {
+    player.sectTierClaimed = {};
+  }
+  if (typeof player.sectTalentTier !== 'number' || !Number.isFinite(player.sectTalentTier)) {
+    player.sectTalentTier = 0;
+  }
+  player.sectTalentTier = Math.max(0, Math.min(3, Math.floor(player.sectTalentTier)));
+  if (typeof player.sectHonorTitle !== 'string') player.sectHonorTitle = '';
 
   if (!player.equippedGear || typeof player.equippedGear !== 'object') {
     player.equippedGear = { weapon: null, armor: null, talisman: null, ornament: null };
@@ -1475,6 +1483,7 @@ export function equipSkill(state, skillId) {
   const apt = checkSkillAptitude(player, skill);
   if (!apt.ok) return { ok: false, msg: apt.reason };
   player.equippedSkills[skill.slot] = skillId;
+  clampPlayerVitals(state);
   return { ok: true, msg: `已将${skill.name}装入${skill.slot}槽。`, slot: skill.slot, skillId };
 }
 
@@ -1503,6 +1512,7 @@ export function equipArtifact(state, itemId, slotOrIdx) {
   player.equippedGear[targetSlot] = itemId;
   const filled = GEAR_SLOTS.map((s) => player.equippedGear[s]).filter(Boolean);
   player.equippedArtifacts = [filled[0] || null, filled[1] || null];
+  clampPlayerVitals(state);
   const slotName = GEAR_SLOT_LABEL[targetSlot] || targetSlot;
   let msg = `已将${item.name}装入${slotName}栏。`;
   if (previous && previous !== itemId) {
@@ -1605,6 +1615,7 @@ function normalizeLoadedState(data) {
   if (!Array.isArray(data.player.innateFates)) data.player.innateFates = [];
   if (!Array.isArray(data.player.breakthroughFates)) data.player.breakthroughFates = [];
   ensureV2State(data);
+  clampPlayerVitals(data);
   return data;
 }
 

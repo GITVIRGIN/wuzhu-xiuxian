@@ -31,6 +31,7 @@ import {
 import { tickCavePlots, getCaveArrayInfo } from './cave.js';
 import { ascendFromMortal, useRecommendTokenToAscend, advanceMortalOmen } from './mortal.js';
 import { maybeTriggerWorldCrisis, getActiveSecretRealm } from './crisis.js';
+import { applySectTalentPlacement, getSectStipendMultiplier } from './sect-talent.js';
 
 const DAYS_PER_MONTH = 30;
 const DEBT_CLEAR_COST = {
@@ -211,7 +212,8 @@ export function getSectStipend(state, sect, rankObj) {
       : null);
   if (!rank) return { money: 0, shards: 0, itemId: null, itemName: '', itemQty: 0 };
   const moneyMul = [1, 1.3, 1.7, 2.2, 2.8, 3.6, 4.6, 5.8, 7.2, 9.0][realmIdx] || 1;
-  const money = Math.round((Number(rank.stipendMoney) || 80) * moneyMul);
+  const talentMul = getSectStipendMultiplier(state, sect && sect.id);
+  const money = Math.round((Number(rank.stipendMoney) || 80) * moneyMul * talentMul);
   const rankNum = Number(rank.rank) || 0;
   const baseShards = Number(rank.stipendShards) || 0;
   const shards = baseShards > 0
@@ -234,6 +236,7 @@ export function getSectStipend(state, sect, rankObj) {
     itemId,
     itemName: item ? item.name : itemId,
     itemQty,
+    talentMul,
   };
 }
 
@@ -2120,12 +2123,14 @@ export function joinSect(state, sectId) {
   player.sectId = sect.id;
   player.sectRank = 0;
   player.sectContrib = 0;
+  player.sectTalentTier = 0;
+  player.sectHonorTitle = '';
   player.activeMission = null;
-  const sectManual = grantSectRankManuals(state);
-  const rank = (sect.ranks || [])[0];
-  const manualNote = sectManual ? `，获传心法「${sectManual.name}」` : '';
-  addChronicle(state, '宗门', `${player.name}入了${sect.name}，做了${rank ? rank.name : '门外人'}${manualNote}。`);
-  return { ok: true, msg: `入了${sect.name}，从${rank ? rank.name : '门外人'}做起${manualNote}。`, sect, sectManual };
+  const placed = applySectTalentPlacement(state, sect.id, { mode: 'join' });
+  return {
+    ...placed,
+    sect,
+  };
 }
 
 export function leaveSect(state) {
@@ -2136,9 +2141,11 @@ export function leaveSect(state) {
   player.sectId = null;
   player.sectRank = 0;
   player.sectContrib = 0;
+  player.sectTalentTier = 0;
+  player.sectHonorTitle = '';
   player.activeMission = null;
   addChronicle(state, '宗门', `${player.name}退了${sectName}的门，把牌子交了回去。`);
-  return { ok: true, msg: `退了${sectName}，贡献和差事都一笔勾销。` };
+  return { ok: true, msg: `退了${sectName}，贡献和差事都已清零。` };
 }
 
 export const MISSION_TIER_META = {

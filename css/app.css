@@ -4550,3 +4550,111 @@ img {
   color: #7A5AA6;
   font-weight: 700;
 }
+
+/* ---------- V24: Sect Talent Appraisal & Exam ---------- */
+
+.sect-preview-box {
+  margin: 6px 0;
+  padding: 6px 9px;
+  border-left: 3px solid var(--line);
+  background: var(--paper-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.sect-preview-box.jiashang {
+  border-left-color: var(--cinnabar);
+}
+
+.sect-preview-box.jia {
+  border-left-color: #B36A2B;
+}
+
+.sect-preview-box.yi {
+  border-left-color: var(--primary);
+}
+
+.sect-tier-badge {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 17px;
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  vertical-align: middle;
+}
+
+.sect-tier-badge.jiashang {
+  border-color: var(--cinnabar);
+  background: var(--cinnabar);
+  color: var(--paper);
+  font-weight: 700;
+}
+
+.sect-tier-badge.jia {
+  border-color: #B36A2B;
+  color: #B36A2B;
+  font-weight: 700;
+}
+
+.sect-tier-badge.yi {
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.sect-exam-box {
+  margin: 10px 0 4px;
+  padding: 10px 11px;
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--primary);
+}
+
+.sect-exam-box.jiashang {
+  border-left-color: var(--cinnabar);
+}
+
+.sect-exam-box.jia {
+  border-left-color: #B36A2B;
+}
+
+.sect-exam-head {
+  margin-bottom: 4px;
+  font-size: 14px;
+}
+
+.sect-appraisal-story {
+  margin: 8px 0 10px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--cinnabar);
+  background: var(--paper-2);
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--ink);
+}
+
+.sect-appraisal-rewards {
+  margin: 8px 0 12px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.sect-treatment-row {
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--line);
+}
+
+.sect-treatment-row:last-child {
+  border-bottom: none;
+}
+
+.sect-treatment-row.current {
+  background: var(--paper-2);
+  padding: 8px 9px;
+  border-left: 3px solid var(--primary);
+}

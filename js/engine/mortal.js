@@ -17,6 +17,7 @@ import {
   ensureV2State,
 } from './state.js';
 import { consumeDays } from './world-sim.js';
+import { evaluateSectTalent, applySectTalentPlacement } from './sect-talent.js';
 
 const RANK_LABELS = ['外门弟子', '内门弟子', '真传弟子'];
 
@@ -299,45 +300,17 @@ function getGuideManner() {
   return '';
 }
 
-export function evaluateNoblePlacement(state) {
-  const player = state && state.player ? state.player : {};
-  const fates = (Array.isArray(player.innateFates) ? player.innateFates : [])
-    .map((id) => INNATE_FATES.find((fate) => fate.id === id))
-    .filter(Boolean);
-  const redFate = fates.find((fate) => fate.rarity === 'red');
-  const highFate = fates.find((fate) => fate.rarity === 'orange' || fate.rarity === 'purple');
-  const rootStats = getRootStats(player);
-
-  let rank = 0;
-  if (redFate || rootStats.total >= 44) rank = 2;
-  else if (highFate || rootStats.maxRootValue >= 14) rank = 1;
-
-  const rankLabel = RANK_LABELS[rank];
-  let appraisalText = '';
-  if (rank === 2) {
-    if (redFate) {
-      appraisalText = `执事拆开举荐信刚扫两眼，脸色就变了。他翻出命册对照半晌，当场拍案：“${redFate.name}这种命格还扔外门？传话内山，直接记进真传！”`;
-    } else {
-      appraisalText = '三块试灵石接连爆亮，晃得满屋执事都直起了腰。主事把举荐信压到案头那摞真传名册上，爽快拍板：“根骨齐整成这样，不必去外门磨洋工了，直接入真传！”';
-    }
-  } else if (rank === 1) {
-    if (highFate) {
-      appraisalText = '执事看完举荐信里的批语，上下打量了你两圈，朝门口一招手：“师侄，别往杂役院带了，领这位师弟直接走内门石阶！”';
-    } else {
-      appraisalText = '试灵石上猛地蹿起一道扎眼灵光。执事提笔在内门册子上画了个勾：“单灵根够出挑，先从内门弟子做起。”';
-    }
-  } else {
-    appraisalText = '执事抖开举荐信看了一遍，照章把你的名字划进外门册：“骨相平常，先去外门抄经挑水，什么时候熬出名堂再往上爬。”';
-  }
-
+export function evaluateNoblePlacement(state, sectId) {
+  const ev = evaluateSectTalent(state, sectId);
   return {
-    rank,
-    rankLabel,
-    appraisalText,
-    hasRed: Boolean(redFate),
-    hasHigh: Boolean(highFate),
-    rootTotal: rootStats.total,
-    maxRoot: rootStats.maxRootValue,
+    ...ev,
+    rank: ev.rank,
+    rankLabel: ev.rankLabel,
+    appraisalText: ev.appraisalText,
+    hasRed: ev.hasRed,
+    hasHigh: ev.hasHigh,
+    rootTotal: ev.totalRoots,
+    maxRoot: ev.maxRootVal,
   };
 }
 
@@ -348,7 +321,6 @@ export function confirmNobleEntry(state, sectId) {
   const sect = SECTS.find((item) => item.id === sectId);
   if (!sect) return { ok: false, msg: '山门名册上没有这家宗门。' };
 
-  const placement = evaluateNoblePlacement(state);
   if (!Array.isArray(player.learnedSkills)) player.learnedSkills = [];
   if (!player.equippedSkills || typeof player.equippedSkills !== 'object') {
     player.equippedSkills = { attack: null, heavy: null, movement: null, ultimate: null, passive: null };
@@ -363,113 +335,65 @@ export function confirmNobleEntry(state, sectId) {
     sect.rootFocus,
     player.roots,
   );
-  const granted = [];
+  const grantedIds = [];
   const learnAndTrack = (skill) => {
     if (!skill) return;
     const res = learnSkill(state, skill.id);
-    if (res && res.ok && !granted.some((row) => row.id === skill.id)) granted.push(skill);
+    if (res && res.ok && !grantedIds.includes(skill.id)) grantedIds.push(skill.id);
   };
   learnAndTrack(firstSkill);
   if (firstSkill && player.equippedSkills.attack !== firstSkill.id) {
     player.equippedSkills.attack = firstSkill.id;
   }
-  if (placement.rank >= 1) {
-    learnAndTrack(pickSecondSkill(state, firstSkill, sect.rootFocus));
-  }
-
-  let bonusItem = null;
-  let bonusMoney = 0;
-  if (placement.rank >= 2) {
-    const pool = TRUE_DISCIPLE_ARTIFACTS[sect.id] || ['zhijia_armor'];
-    const itemId = pickRandom(pool);
-    const item = itemId ? getItemById(itemId) : null;
-    if (itemId && addItem(state, itemId, 1)) {
-      bonusItem = { id: itemId, name: item ? item.name : itemId };
-    }
-    bonusMoney = 100;
-    player.money = (Number(player.money) || 0) + bonusMoney;
-  }
 
   player.sectId = sect.id;
-  player.sectRank = Math.max(0, Math.min(3, placement.rank));
+  player.sectRank = 0;
   player.sectContrib = Number(player.sectContrib) || 0;
+  player.sectTalentTier = 0;
+  player.sectHonorTitle = '';
   player.activeMission = null;
   player.prologueDone = true;
   player.prologueBeat = Math.max(Number(player.prologueBeat) || 0, 3);
   player.isMortal = false;
-  player.mortalState.ascensionPath = `世家举荐 · ${placement.rankLabel}`;
   player.mortalState.recommendedSectId = null;
   player.mortalState.pendingAscension = null;
 
-  const sectManual = grantSectRankManuals(state);
-  if (sectManual && !granted.some((row) => row.id === sectManual.id)) {
-    granted.push(sectManual);
+  const placed = applySectTalentPlacement(state, sect.id, { mode: 'noble', skipChronicle: true });
+  const placement = placed.appraisal || evaluateNoblePlacement(state, sect.id);
+  if (placement.rank >= 1) {
+    learnAndTrack(pickSecondSkill(state, firstSkill, sect.rootFocus));
   }
-  if (placement.rank >= 2) {
-    const sectHeavyMap = {
-      kunlun: 'sword_duanzhang',
-      heishan: 'ghost_claw',
-      longgong: 'water_bind',
-      qintian: 'thunder_whip',
-    };
-    const heavySkill = getSkillById(sectHeavyMap[sect.id] || '');
-    if (heavySkill) {
-      const hr = learnSkill(state, heavySkill.id, { bypassRealmMin: true });
-      if (hr && hr.ok && !granted.some((row) => row.id === heavySkill.id)) granted.push(heavySkill);
-    }
-  }
-
-  // 按入门评定分配居所，不无端白送满配洞府
-  if (placement.rank >= 2) {
-    state.cave.owned = true;
-    state.cave.source = 'sect';
-    state.cave.name = '真传洞府';
-    state.cave.arrayLevel = 1;
-    state.cave.plotsUnlocked = 1;
-    state.cave.hasFurnace = true;
-  } else if (placement.rank === 1) {
-    state.cave.owned = true;
-    state.cave.source = 'sect';
-    state.cave.name = '山门洞府';
-    state.cave.arrayLevel = 0;
-    state.cave.plotsUnlocked = 1;
-    state.cave.hasFurnace = false;
-  } else {
-    state.cave.owned = false;
-    state.cave.source = 'none';
-    state.cave.name = '';
-    state.cave.arrayLevel = 0;
-    state.cave.plotsUnlocked = 0;
-    state.cave.hasFurnace = false;
-  }
+  player.mortalState.ascensionPath = `世家举荐 · ${placement.rankLabel}`;
 
   const derived = computeDerivedStats(state);
   player.hp = derived.hpMax;
   player.mp = derived.mpMax;
   clampPlayerVitals(state);
 
-  const rankRow = (sect.ranks || []).find((row) => Number(row.rank) === player.sectRank)
-    || (sect.ranks || [])[0];
-  const rankName = rankRow ? rankRow.name : placement.rankLabel;
+  const rankName = placed.rankName || placement.rankName || placement.rankLabel;
   addChronicle(
     state,
     '天下',
-    `${player.name}持祖上举荐信走进${sect.name}，执事验过根骨，定为${placement.rankLabel}${rankName ? `（${rankName}）` : ''}。`,
+    `${player.name}持祖上举荐信走进${sect.name}，测灵得评「${placement.shortLabel}」，定为${placement.rankLabel}${rankName ? `（${rankName}）` : ''}。`,
   );
 
   return {
     ok: true,
     placement,
-    rank: placement.rank,
+    appraisal: placement,
+    rank: placed.rank,
     rankLabel: placement.rankLabel,
     rankName,
+    honorTitle: placement.honorTitle,
     appraisalText: placement.appraisalText,
     sectId: sect.id,
     sectName: sect.name,
     sectRank: player.sectRank,
-    learnedSkills: granted.map((skill) => skill.id),
-    bonusItem,
-    bonusMoney,
+    learnedSkills: grantedIds,
+    grantedSkills: placed.grantedSkills,
+    grantedItems: placed.grantedItems,
+    bonusItem: placed.bonusItem,
+    bonusMoney: placed.bonusMoney,
     msg: `${placement.appraisalText} 自此拜入${sect.name}，位列${placement.rankLabel}${rankName ? `·${rankName}` : ''}。`,
   };
 }
@@ -793,7 +717,7 @@ export function useRecommendTokenToAscend(state) {
 
   removeItem(state, 'sect_recommend_token', 1);
   const skillId = SECT_STARTER_SKILL[sect.id] || ROOT_STARTER_SKILL[sect.rootFocus] || null;
-  const storyText = `你把杂役木牌拍在${sect.name}的值守案上。守山师兄翻看烙印，嗤笑一声：“算你小子撞大运。”转身领你去偏殿领了青布衫和入门薄册。当晚同屋几个外门杂役打着呼噜，你靠在墙角连啃三遍口诀，丹田轰然一热，这口真气总算攥进了自己手里。`;
+  const storyText = `你把杂役木牌拍在${sect.name}的值守案上。守山师兄翻看烙印，嗤笑一声：“算你小子撞大运。”转身领你去偏殿领了青布衫和入门薄册，临走扔下一句：“等站稳脚跟，去「宗门」页参加测灵考核，根骨过硬照样一步登天。”当晚同屋几个外门杂役打着呼噜，你靠在墙角连啃三遍口诀，丹田轰然一热，这口真气总算攥进了自己手里。`;
   const asc = ascendFromMortal(state, {
     pathId: 'recommend_token',
     pathTitle: '持牌入宗',
