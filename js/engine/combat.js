@@ -18,7 +18,7 @@ import { recordMissionProgress } from './world-sim.js';
 import { buildNpcEnemy } from './npc-social.js';
 import { recordCaseCombatWin } from './cases.js';
 import { checkMartialAscension } from './mortal.js';
-import { onStoryCombatWin } from './storyline.js';
+import { onStoryCombatWin, setRegionBossCooldown, REGION_BOSS_COOLDOWN_DAYS } from './storyline.js';
 import { onSecretRealmWin } from './crisis.js';
 
 let combatSeq = 0;
@@ -1070,6 +1070,11 @@ function settleCombat(session, state) {
         addLog(session, `秘境「${srWin.realmName}」已通关，获得：${srWin.gained.join('、')}。`, 'system', { kind: 'secret' });
       }
     }
+    if (session.opts && session.opts.isRegionBoss && session.opts.regionId) {
+      setRegionBossCooldown(state, session.opts.regionId, REGION_BOSS_COOLDOWN_DAYS);
+      rewards.bossCooldownDays = REGION_BOSS_COOLDOWN_DAYS;
+      addLog(session, `该区域镇守首领元气大伤，需${REGION_BOSS_COOLDOWN_DAYS}日后方可再次挑战。`, 'system', { kind: 'boss_cd' });
+    }
 
     if (player.isMortal === true && kind === 'wild') {
       const ascendResult = checkMartialAscension(state);
@@ -1208,6 +1213,12 @@ function settleCombat(session, state) {
   if (session.status === 'fled' && kind !== 'spar') {
     addLog(session, `${player.name}从${enemy.name}面前抽身退走。`, 'system', { kind: 'flee' });
     addChronicle(state, '战斗', `${player.name}与${enemy.name}照面后抽身退走。`);
+  }
+
+  if ((session.status === 'lost' || session.status === 'fled') && session.opts && session.opts.isRegionBoss && session.opts.regionId) {
+    setRegionBossCooldown(state, session.opts.regionId, 3);
+    rewards.bossCooldownDays = 3;
+    addLog(session, `首领气焰正盛，整顿3日后可再次挑战。`, 'system', { kind: 'boss_cd' });
   }
 
   if (kind === 'tribulation' && session.status === 'won') {

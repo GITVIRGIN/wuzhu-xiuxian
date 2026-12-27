@@ -1,4 +1,4 @@
-import { ROOTS, REGIONS, SECTS, INNATE_FATES } from '../data/world.js';
+import { ROOTS, REGIONS, SECTS, INNATE_FATES, getRegionSite } from '../data/world.js';
 import { SKILLS, getItemById, getSkillById } from '../data/items-skills.js';
 import { MORTAL_JOBS, NOBLE_INTRO_DATA } from '../data/mortal-journey.js';
 import {
@@ -355,6 +355,11 @@ export function confirmNobleEntry(state, sectId) {
   player.prologueDone = true;
   player.prologueBeat = Math.max(Number(player.prologueBeat) || 0, 3);
   player.isMortal = false;
+  if (sect.regionId) {
+    player.regionId = sect.regionId;
+    const sectSite = getRegionSite(sect.regionId);
+    if (sectSite) player.siteId = sectSite.id;
+  }
   player.mortalState.recommendedSectId = null;
   player.mortalState.pendingAscension = null;
 

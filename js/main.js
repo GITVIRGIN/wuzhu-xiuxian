@@ -279,7 +279,7 @@ function renderGame() {
   const btBtn = appEl.querySelector('[data-testid="hud-breakthrough-btn"]');
   if (btBtn) {
     btBtn.addEventListener('click', () => {
-      openBreakthroughModal(ctx);
+      openBreakthroughModal(ctx, { source: activeTab === 'cave' ? 'cave' : 'map' });
     });
   }
 

@@ -60,7 +60,9 @@ import {
   resolveEncounterAction,
   eatHotMeal,
   estimateFoodDaysAvailable,
+  getTravelPlan,
   travelToRegion,
+  restAndRecover,
   resolveEventChoice,
   getMarketStock,
   buyMarketItem,
@@ -102,6 +104,11 @@ import {
   chooseBreakthroughFate,
 } from '../engine/breakthrough.js';
 import {
+  isPlayerAtCave,
+  getCaveRecallCost,
+  teleportToCaveByTalisman,
+  teleportToCaveByArt,
+  comprehendCaveRecallArt,
   getCaveArrayInfo,
   getCaveAcquireOptions,
   acquireCave,
@@ -1226,6 +1233,7 @@ function renderMapTab(state, el, ctx) {
         <button type="button" class="btn" data-testid="action-earn-money">营生赚银</button>
         <button type="button" class="btn" data-testid="action-mortal-job">打零工糊口</button>
         <button type="button" class="btn" data-testid="action-eat-meal">${esc(mealLabel)}</button>
+        <button type="button" class="btn" data-testid="action-map-rest">歇脚养伤（3天）</button>
         ${region.hasMarket ? '<button type="button" class="btn" data-testid="action-market">坊市</button>' : ''}
         <button type="button" class="btn btn-ghost" data-testid="action-pass-month">过月</button>
       </div>
@@ -1234,6 +1242,7 @@ function renderMapTab(state, el, ctx) {
       <div class="quick-grid">
         <button type="button" class="btn btn-primary" data-testid="action-explore">${esc(siteExploreLabel)}</button>
         <button type="button" class="btn" data-testid="action-earn-money">营生赚银</button>
+        <button type="button" class="btn" data-testid="action-map-rest">调息休整（3天）</button>
         ${!bigu.isFasting ? `<button type="button" class="btn" data-testid="action-eat-meal">${esc(mealLabel)}</button>` : '<button type="button" class="btn" data-testid="action-meditate">去修炼</button>'}
         ${region.hasMarket ? '<button type="button" class="btn" data-testid="action-market">坊市</button>' : ''}
         <button type="button" class="btn" data-testid="action-breakthrough">突破</button>
@@ -1296,12 +1305,12 @@ function renderMapTab(state, el, ctx) {
 
   const regionBossHtml = regionBoss && regionBoss.enemy
     ? `
-      <div class="boss-card" data-testid="region-boss-card">
+      <div class="boss-card${regionBoss.onCooldown ? ' cooldown' : ''}" data-testid="region-boss-card">
         <div class="boss-card-main">
           <div class="boss-card-title">镇守首领 · ${esc(regionBoss.enemy.name)} <span class="small muted">（${esc(getRealmLabel(regionBoss.enemy.realmIdx, 0))}）</span></div>
-          <div class="small muted">${regionBoss.matName ? `必掉主材：${esc(regionBoss.matName)} · ` : ''}几率掉落珍稀神兵与碎箓</div>
+          <div class="small muted">${regionBoss.onCooldown ? `首领蛰伏中 · 冷却剩余 ${regionBoss.cooldownDaysLeft} 天` : `${regionBoss.matName ? `必掉主材：${esc(regionBoss.matName)} · ` : ''}几率掉落珍稀神兵与碎箓`}</div>
         </div>
-        <button type="button" class="btn btn-danger btn-sm" data-testid="action-region-boss">挑战首领</button>
+        <button type="button" class="btn btn-danger btn-sm" data-testid="action-region-boss" ${regionBoss.onCooldown ? 'disabled' : ''}>${regionBoss.onCooldown ? `冷却中（${regionBoss.cooldownDaysLeft}天）` : '挑战首领'}</button>
       </div>
     `
     : '';
@@ -1405,6 +1414,10 @@ function renderMapTab(state, el, ctx) {
   const regionBossBtn = el.querySelector('[data-testid="action-region-boss"]');
   if (regionBossBtn && regionBoss && regionBoss.enemy) {
     regionBossBtn.addEventListener('click', () => {
+      if (regionBoss.onCooldown) {
+        toast(ctx, `首领蛰伏中，还需${regionBoss.cooldownDaysLeft}天方可再战。`);
+        return;
+      }
       if (regionBoss.siteId) selectSite(state, regionBoss.siteId);
       ctx.startCombat({ ...regionBoss.enemy }, { kind: 'boss', isRegionBoss: true, regionId: region.id });
     });
@@ -1533,9 +1546,22 @@ function renderMapTab(state, el, ctx) {
     });
   }
 
+  const mapRestBtn = el.querySelector('[data-testid="action-map-rest"]');
+  if (mapRestBtn) {
+    mapRestBtn.addEventListener('click', () => {
+      const res = restAndRecover(state, { source: 'map', days: 3 });
+      if (!res || !res.ok) {
+        toast(ctx, (res && res.msg) || '眼下不必歇息。');
+        return;
+      }
+      commit(ctx, res.msg);
+      if (res.ambushEncounter) openEncounterModal(ctx, res.ambushEncounter);
+    });
+  }
+
   const breakBtn = el.querySelector('[data-testid="action-breakthrough"]');
   if (breakBtn) {
-    breakBtn.addEventListener('click', () => openBreakthroughModal(ctx));
+    breakBtn.addEventListener('click', () => openBreakthroughModal(ctx, { source: 'map' }));
   }
 
   const monthBtn = el.querySelector('[data-testid="action-pass-month"]');
@@ -1667,8 +1693,8 @@ function openCaseStepResultModal(ctx, res) {
   });
 }
 
-function doMeditate(state, ctx, mode = 'bare') {
-  const res = meditate(state, mode);
+function doMeditate(state, ctx, mode = 'bare', opts = {}) {
+  const res = meditate(state, mode, opts);
   if (!res) return;
   if (res.ok === false) {
     toast(ctx, res.msg || '眼下闭不了关。');
@@ -1693,9 +1719,13 @@ function openTravelModal(ctx, target) {
     onMount(body, api) {
       const state = ctx.getState();
       const player = state.player;
-      const cost = Number(target.travelCostMoney) || 0;
-      const days = Number(target.travelDays) || 1;
-      const underRealm = Number(player.realmIdx || 0) < Number(target.minRealm || 0);
+      const plan = getTravelPlan(state, target.id);
+      const timeLabel = plan.days > 0 ? `${plan.days}天` : '瞬至（0天）';
+      const costParts = [];
+      if (plan.moneyCost > 0) costParts.push(`${plan.moneyCost}文`);
+      if (plan.mpCost > 0) costParts.push(`灵力${plan.mpCost}`);
+      const costSummary = costParts.length ? costParts.join(' · ') : '无耗费';
+      const confirmLabel = `${plan.modeName}前往（${costSummary} · ${plan.days > 0 ? `${plan.days}天` : '瞬至'}）`;
       body.innerHTML = `
         <img class="detail-image" src="${esc(target.scene)}" alt="${esc(target.name)}" />
         <div class="scene-name-row">
@@ -1703,17 +1733,40 @@ function openTravelModal(ctx, target) {
           <span class="scene-danger">${esc(target.dangerLabel || '')}</span>
         </div>
         <p class="scene-desc">${esc(target.desc)}</p>
-        <div class="stat-line"><span class="k">路费</span><span class="v num">${cost}文</span></div>
-        <div class="stat-line"><span class="k">脚程</span><span class="v num">${days}天</span></div>
+        <div class="stat-line"><span class="k">出行方式</span><span class="v primary">${esc(plan.modeName)}</span></div>
+        <div class="stat-line"><span class="k">耗时</span><span class="v num">${esc(timeLabel)}</span></div>
+        ${plan.moneyCost > 0 ? `<div class="stat-line"><span class="k">路费</span><span class="v num">${plan.moneyCost}文（有${Number(player.money) || 0}文）</span></div>` : '<div class="stat-line"><span class="k">路费</span><span class="v">免凡间路费</span></div>'}
+        ${plan.mpCost > 0 ? `<div class="stat-line"><span class="k">耗灵</span><span class="v num">${plan.mpCost}点（有${Math.floor(Number(player.mp) || 0)}点）</span></div>` : ''}
         <div class="stat-line"><span class="k">推荐境界</span><span class="v">${esc(getRealmLabel(target.minRealm, 0))}</span></div>
         <div class="stat-line"><span class="k">常见对手</span><span class="v">${esc(target.enemyPoolHint || '')}</span></div>
-        <div class="stat-line"><span class="k">身上灵钱</span><span class="v num">${Number(player.money) || 0}文</span></div>
-        ${underRealm ? '<div class="action-result error"><div class="line">此地比你境界高一截，路上容易撞上硬茬。</div></div>' : ''}
+        <div class="small muted" style="margin:6px 0;">${esc(plan.desc)}</div>
+        ${plan.underRealm ? '<div class="action-result error"><div class="line">此地比你境界高一截，路上容易撞上硬茬。</div></div>' : ''}
+        ${!plan.canAffordMp ? `<div class="action-result error"><div class="line">灵力不足，施展「${esc(plan.modeName)}」需${plan.mpCost}点灵力。</div></div>` : ''}
         ${ui.error ? `<div class="action-result error"><div class="line">${esc(ui.error)}</div></div>` : ''}
         <div class="btn-row" style="margin-top:12px;">
-          <button type="button" class="btn btn-primary btn-block" data-testid="travel-confirm">启程赶路（${cost}文 · ${days}天）</button>
+          <button type="button" class="btn btn-primary btn-block" data-testid="travel-confirm" ${plan.canTravel ? '' : 'disabled'}>${esc(confirmLabel)}</button>
+          ${!plan.canAffordMp ? '<button type="button" class="btn btn-block" data-testid="travel-rest-recover">原地调息回气（3天）</button>' : ''}
         </div>
       `;
+      const restBtn = body.querySelector('[data-testid="travel-rest-recover"]');
+      if (restBtn) {
+        restBtn.addEventListener('click', () => {
+          const r = restAndRecover(state, { source: 'map', days: 3 });
+          if (r && r.ok) {
+            ctx.render();
+            ctx.save();
+            toast(ctx, r.msg);
+            if (r.ambushEncounter) {
+              api.close();
+              openEncounterModal(ctx, r.ambushEncounter);
+              return;
+            }
+            api.refresh();
+          } else {
+            toast(ctx, (r && r.msg) || '调息未成。');
+          }
+        });
+      }
       const confirm = body.querySelector('[data-testid="travel-confirm"]');
       if (confirm) {
         confirm.addEventListener('click', () => {
@@ -1882,12 +1935,78 @@ function renderMortalCaveTab(state, el, ctx) {
   if (saveWrap) renderCaveSave(state, saveWrap, ctx);
 }
 
+function renderCaveAwayPanel(state, el, ctx, caveInfo, caveLoc) {
+  const player = state.player;
+  const talismanQty = getItemQty(state, 'cave_return_talisman');
+  const recallLearned = player.caveRecallLearned === true;
+  const recallCost = getCaveRecallCost(state);
+  const canCastRecall = recallLearned && (Number(player.mp) || 0) >= recallCost;
+  const travelPlan = getTravelPlan(state, caveLoc.caveRegionId);
+  const curReg = getRegion(player.regionId);
+  const timeTxt = travelPlan && travelPlan.days > 0 ? `${travelPlan.days}天` : '瞬至';
+  const costParts = [];
+  if (travelPlan && travelPlan.moneyCost > 0) costParts.push(`${travelPlan.moneyCost}文`);
+  if (travelPlan && travelPlan.mpCost > 0) costParts.push(`灵力${travelPlan.mpCost}`);
+  const travelLabel = travelPlan
+    ? `${travelPlan.modeName}返回【${caveLoc.caveRegionName}】（${[...costParts, timeTxt].join(' · ')}）`
+    : `赶路返回【${caveLoc.caveRegionName}】`;
+
+  el.innerHTML = `
+    <div class="cave-away-panel" data-testid="cave-away-panel">
+      <div class="cave-away-title">洞府远在异州 · ${esc(caveInfo.caveName)}</div>
+      <div class="stat-line"><span class="k">洞府所在</span><span class="v primary">${esc(caveLoc.caveRegionName)}</span></div>
+      <div class="stat-line"><span class="k">当前位置</span><span class="v">${esc(caveLoc.currentRegionName)}</span></div>
+      <div class="cave-away-actions">
+        <button type="button" class="btn btn-primary btn-block" data-testid="cave-teleport-art" ${canCastRecall ? '' : 'disabled'}>${recallLearned ? `施展「归府缩地术」瞬回（耗${recallCost}灵力）` : '尚未习得「归府缩地术」'}</button>
+        <button type="button" class="btn btn-block" data-testid="cave-teleport-talisman" ${talismanQty > 0 ? '' : 'disabled'}>使用「缩地归府符」瞬回（有${talismanQty}张）</button>
+        ${talismanQty <= 0 && curReg.hasMarket ? '<button type="button" class="btn btn-ghost btn-block" data-testid="cave-goto-market-talisman">去本地坊市购买归府符</button>' : ''}
+        <button type="button" class="btn btn-block" data-testid="cave-travel-back" ${travelPlan && travelPlan.canTravel ? '' : 'disabled'}>${esc(travelLabel)}</button>
+      </div>
+      <div class="cave-away-hint">洞府闭关、药圃和丹炉均须人回洞府才可操持。习得「归府缩地术」的门路：晋升宗门内门自动获传、宗门藏经阁 35 贡献兑换秘卷，或金丹期在自家洞府耗 1 片碎箓参悟。</div>
+    </div>
+  `;
+
+  const artBtn = el.querySelector('[data-testid="cave-teleport-art"]');
+  if (artBtn) {
+    artBtn.addEventListener('click', () => {
+      const res = teleportToCaveByArt(state);
+      if (res && res.ok) commit(ctx, res.msg);
+      else toast(ctx, (res && res.msg) || '传送失败。');
+    });
+  }
+  const talBtn = el.querySelector('[data-testid="cave-teleport-talisman"]');
+  if (talBtn) {
+    talBtn.addEventListener('click', () => {
+      const res = teleportToCaveByTalisman(state);
+      if (res && res.ok) commit(ctx, res.msg);
+      else toast(ctx, (res && res.msg) || '归府符没催动。');
+    });
+  }
+  const marketBtn = el.querySelector('[data-testid="cave-goto-market-talisman"]');
+  if (marketBtn) {
+    marketBtn.addEventListener('click', () => openMarketModal(ctx));
+  }
+  const backBtn = el.querySelector('[data-testid="cave-travel-back"]');
+  if (backBtn) {
+    backBtn.addEventListener('click', () => {
+      const res = travelToRegion(state, caveLoc.caveRegionId);
+      if (!res || !res.ok) {
+        toast(ctx, (res && res.msg) || '眼下赶不回去。');
+        return;
+      }
+      commit(ctx, res.msg);
+      if (res.ambushEncounter) openEncounterModal(ctx, res.ambushEncounter);
+    });
+  }
+}
+
 function renderCaveTab(state, el, ctx) {
   if (state.player && state.player.isMortal === true) {
     renderMortalCaveTab(state, el, ctx);
     return;
   }
   const caveInfo = getCaveArrayInfo(state);
+  const caveLoc = isPlayerAtCave(state);
   const subs = [
     { id: 'cultivate', label: '修炼', testid: 'cave-sub-cultivate' },
     { id: 'garden', label: caveInfo.owned ? '洞府药圃' : '置办洞府', testid: 'cave-sub-garden' },
@@ -1915,9 +2034,16 @@ function renderCaveTab(state, el, ctx) {
   });
   const body = el.querySelector('[data-testid="cave-sub-body"]');
   if (!body) return;
+  if (caveSubTab === 'save') {
+    renderCaveSave(state, body, ctx);
+    return;
+  }
+  if (caveLoc.owned && !caveLoc.atCave) {
+    renderCaveAwayPanel(state, body, ctx, caveInfo, caveLoc);
+    return;
+  }
   if (caveSubTab === 'garden') renderCaveGarden(state, body, ctx);
   else if (caveSubTab === 'alchemy') renderCaveAlchemy(state, body, ctx);
-  else if (caveSubTab === 'save') renderCaveSave(state, body, ctx);
   else renderCaveCultivate(state, body, ctx);
 }
 
@@ -1971,7 +2097,12 @@ function renderCaveCultivate(state, el, ctx) {
     <div data-testid="cave-cultivate">
       <h2 class="sec-title">闭关修炼 <span class="sec-sub">${esc(getRealmLabel(player.realmIdx, player.stageIdx))} · ${esc(getDateLabel(state.clock))}</span></h2>
       <div class="stat-line"><span class="k">当前居所</span><span class="v">${esc(dwellingLine)}</span></div>
+      ${caveInfo.owned && caveInfo.regionName ? `<div class="stat-line"><span class="k">洞府位置</span><span class="v primary">${esc(caveInfo.regionName)}</span></div>` : ''}
       <div class="stat-line"><span class="k">生存状态</span><span class="v">${esc(foodLine)}</span></div>
+      <div class="cave-rest-bar">
+        <button type="button" class="btn btn-sm" data-testid="cave-rest-recover">洞府调息 · 回血回灵（3天）</button>
+        ${caveInfo.owned && !player.caveRecallLearned && Number(player.realmIdx) >= 2 ? '<button type="button" class="btn btn-sm btn-primary" data-testid="cave-learn-recall">参悟「归府缩地术」（1碎箓）</button>' : ''}
+      </div>
       ${!caveInfo.owned ? `
         <div class="action-result" style="margin:6px 0 8px;">
           <div class="line">名下还没有自己的洞府，只能暂住${esc(caveInfo.caveName)}。置办洞府后才能布聚灵阵、开药田和支丹炉。</div>
@@ -2017,14 +2148,32 @@ function renderCaveCultivate(state, el, ctx) {
     });
   }
 
+  const restCaveBtn = el.querySelector('[data-testid="cave-rest-recover"]');
+  if (restCaveBtn) {
+    restCaveBtn.addEventListener('click', () => {
+      const res = restAndRecover(state, { source: 'cave', days: 3 });
+      if (res && res.ok) commit(ctx, res.msg);
+      else toast(ctx, (res && res.msg) || '眼下不必调息。');
+    });
+  }
+
+  const learnRecallBtn = el.querySelector('[data-testid="cave-learn-recall"]');
+  if (learnRecallBtn) {
+    learnRecallBtn.addEventListener('click', () => {
+      const res = comprehendCaveRecallArt(state);
+      if (res && res.ok) commit(ctx, res.msg);
+      else toast(ctx, (res && res.msg) || '参悟未成。');
+    });
+  }
+
   el.querySelectorAll('[data-med-mode]').forEach((btn) => {
-    btn.addEventListener('click', () => doMeditate(state, ctx, btn.getAttribute('data-med-mode')));
+    btn.addEventListener('click', () => doMeditate(state, ctx, btn.getAttribute('data-med-mode'), { fromCave: true }));
   });
 
   const breakBtn = el.querySelector('[data-testid="cave-breakthrough"]');
-  if (breakBtn) breakBtn.addEventListener('click', () => openBreakthroughModal(ctx));
+  if (breakBtn) breakBtn.addEventListener('click', () => openBreakthroughModal(ctx, { source: 'cave' }));
   const fateBtn = el.querySelector('[data-testid="cave-fate-pick"]');
-  if (fateBtn) fateBtn.addEventListener('click', () => openBreakthroughModal(ctx));
+  if (fateBtn) fateBtn.addEventListener('click', () => openBreakthroughModal(ctx, { source: 'cave' }));
   const endgameBtn = el.querySelector('[data-testid="endgame-open-btn"]');
   if (endgameBtn) endgameBtn.addEventListener('click', () => openEndgameModal(ctx));
 }
@@ -3644,7 +3793,8 @@ function openEventModal(ctx, event) {
   });
 }
 
-export function openBreakthroughModal(ctx) {
+export function openBreakthroughModal(ctx, opts = {}) {
+  const source = opts.source === 'map' ? 'map' : 'cave';
   const ui = { error: '', result: null, fatePicked: null };
   ctx.openModal({
     title: '突破渡劫',
@@ -3652,7 +3802,9 @@ export function openBreakthroughModal(ctx) {
     onMount(body, api) {
       const state = ctx.getState();
       const player = state.player;
-      const info = getBreakthroughInfo(state);
+      const info = getBreakthroughInfo(state, { source });
+      const risk = info.locationRisk || { riskLevel: 'safe', label: '自家洞府 · 护阵安稳', warning: '' };
+      const isWildRisk = risk.riskLevel === 'high' || risk.riskLevel === 'extreme';
       const pending = Array.isArray(player.pendingFateChoices) ? player.pendingFateChoices : [];
 
       if (pending.length > 0) {
@@ -3697,6 +3849,8 @@ export function openBreakthroughModal(ctx) {
       const infoHtml = `
         <div class="stat-line"><span class="k">当前境界</span><span class="v primary">${esc(info.currentRealmLabel)}</span></div>
         <div class="stat-line"><span class="k">目标境界</span><span class="v">${esc(info.hasNext ? info.nextRealmLabel : '已至尽头')}</span></div>
+        <div class="stat-line"><span class="k">破境地界</span><span class="v${isWildRisk ? ' cinnabar' : ''}">${esc(risk.label)}</span></div>
+        ${isWildRisk && risk.warning ? `<div class="bt-risk-box ${esc(risk.riskLevel)}" data-testid="bt-location-risk">${esc(risk.warning)}</div>` : ''}
         <div class="progress-line"><span>修为</span><span class="num">${info.curExp} / ${info.needExp}</span></div>
         <div class="bar" style="margin-bottom:8px;"><div class="bar-fill mp" style="width:${expPct}%"></div></div>
         ${info.needItemName ? `<div class="stat-line"><span class="k">${info.isMajor ? '破境丹' : '冲关丹药'}</span><span class="v">${esc(info.needItemName)} ${info.curQty}/${info.needQty}</span></div>` : ''}
@@ -3773,7 +3927,8 @@ export function openBreakthroughModal(ctx) {
       } else {
         actionHtml = `
           <div class="btn-row" style="margin-top:10px;">
-            <button type="button" class="btn btn-primary btn-block" data-testid="breakthrough-go">直接冲关</button>
+            <button type="button" class="btn ${isWildRisk ? 'btn-danger' : 'btn-primary'} btn-block" data-testid="breakthrough-go">${isWildRisk ? '冒险就地冲关' : '直接冲关'}</button>
+            ${isWildRisk && state.cave && state.cave.owned ? '<button type="button" class="btn btn-block" data-testid="bt-goto-cave">先回洞府再冲</button>' : ''}
           </div>
         `;
       }
@@ -3785,7 +3940,13 @@ export function openBreakthroughModal(ctx) {
       `;
 
       const doAttempt = (method) => {
-        const res = attemptBreakthrough(state, method);
+        const res = attemptBreakthrough(state, method, { source });
+        if (res && res.interrupted && res.ambushEncounter) {
+          api.close();
+          commitKeepModal(ctx, res.msg);
+          openEncounterModal(ctx, res.ambushEncounter);
+          return;
+        }
         ui.result = res;
         ui.error = (!res.ok && !res.failed) ? (res.msg || '') : '';
         if (res.ok) {
@@ -3795,6 +3956,15 @@ export function openBreakthroughModal(ctx) {
         toast(ctx, res.msg);
         api.refresh();
       };
+
+      const btGotoCaveBtn = body.querySelector('[data-testid="bt-goto-cave"]');
+      if (btGotoCaveBtn) {
+        btGotoCaveBtn.addEventListener('click', () => {
+          api.close();
+          const caveNav = document.querySelector('[data-testid="nav-cave"]');
+          if (caveNav) caveNav.click();
+        });
+      }
 
       const goBtn = body.querySelector('[data-testid="breakthrough-go"]');
       if (goBtn) goBtn.addEventListener('click', () => doAttempt('brute'));

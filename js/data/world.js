@@ -713,6 +713,8 @@ export const SECTS = [
       { kind: 'item', id: 'jiedan_fuwan', cost: 140 },
       { kind: 'item', id: 'huashen_dan', cost: 260 },
       { kind: 'item', id: 'zhuji_pill', cost: 70 },
+      { kind: 'item', id: 'cave_return_talisman', cost: 15 },
+      { kind: 'item', id: 'cave_recall_scroll', cost: 35 },
     ],
     missions: [
       { id: 'kunlun_m1', tier: 'yi', minRealm: 0, title: '收一收残编', desc: '纸甲关流出来的残编百户还在抢粮，去关墙缺口砍两面旧旗回来。', targetType: 'hunt', targetValue: 2, targetRegionId: 'liaodong', targetSiteId: 'liaodong_gate', targetSiteName: '辽东纸甲关 · 关墙缺口', targetEnemyId: 'tattered_centurion', rewardContrib: 22, rewardMoney: 65, rewardExp: 90, rewardShards: 1 },
@@ -745,6 +747,8 @@ export const SECTS = [
       { kind: 'item', id: 'jiedan_fuwan', cost: 140 },
       { kind: 'item', id: 'huaying_wan', cost: 240 },
       { kind: 'item', id: 'jianzheng_page', cost: 20 },
+      { kind: 'item', id: 'cave_return_talisman', cost: 15 },
+      { kind: 'item', id: 'cave_recall_scroll', cost: 35 },
     ],
     missions: [
       { id: 'heishan_m1', tier: 'yi', minRealm: 0, title: '销一层债印', desc: '黑山山口有人的眉梢压着阴印，去那儿顶住山口阴风把这层印记抹平。', targetType: 'clear_debt', targetValue: 1, targetRegionId: 'heishan', targetSiteId: 'heishan_pass', targetSiteName: '北地黑山 · 黑山山口', rewardContrib: 28, rewardMoney: 70, rewardExp: 95, rewardShards: 1 },
@@ -777,6 +781,8 @@ export const SECTS = [
       { kind: 'item', id: 'juling_dan', cost: 190 },
       { kind: 'item', id: 'wudao_cha', cost: 300 },
       { kind: 'item', id: 'triple_contract', cost: 25 },
+      { kind: 'item', id: 'cave_return_talisman', cost: 15 },
+      { kind: 'item', id: 'cave_recall_scroll', cost: 35 },
     ],
     missions: [
       { id: 'longgong_m1', tier: 'yi', minRealm: 0, title: '收水契债鬼', desc: '沉印泽西汊有水契债鬼拖船，去打散三只。', targetType: 'hunt', targetValue: 3, targetRegionId: 'chenyin', targetSiteId: 'chenyin_west', targetSiteName: '江南沉印泽 · 沉印泽西汊', targetEnemyId: 'water_contract_debt_ghost', rewardContrib: 26, rewardMoney: 75, rewardExp: 110, rewardShards: 1 },
@@ -810,6 +816,8 @@ export const SECTS = [
       { kind: 'item', id: 'kunlun_mirror', cost: 260 },
       { kind: 'item', id: 'juling_dan', cost: 190 },
       { kind: 'item', id: 'yuhua_lu', cost: 340 },
+      { kind: 'item', id: 'cave_return_talisman', cost: 15 },
+      { kind: 'item', id: 'cave_recall_scroll', cost: 35 },
     ],
     missions: [
       { id: 'qintian_m1', tier: 'yi', minRealm: 0, title: '抓假印书办', desc: '永宁坊市有人私刻朱砂印，去坊市茶摊揪出三个书办。', targetType: 'hunt', targetValue: 3, targetRegionId: 'yongning', targetSiteId: 'yongning_market', targetSiteName: '永宁州城 · 坊市茶摊', targetEnemyId: 'fake_seal_clerk', rewardContrib: 26, rewardMoney: 70, rewardExp: 105, rewardShards: 1 },

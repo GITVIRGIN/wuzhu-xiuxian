@@ -255,8 +255,13 @@ function promoteSectRank(state) {
     player.sectRank = Number(next.rank);
     promoted = next;
     const sectManual = grantSectRankManuals(state);
+    let recallNote = '';
+    if (player.sectRank >= 1 && !player.caveRecallLearned) {
+      player.caveRecallLearned = true;
+      recallNote = '，并获传「归府缩地术」';
+    }
     const manualNote = sectManual ? `，获传本门心法「${sectManual.name}」` : '';
-    addChronicle(state, '宗门', `${player.name}在${sect.name}升为${next.name}${manualNote}。`);
+    addChronicle(state, '宗门', `${player.name}在${sect.name}升为${next.name}${manualNote}${recallNote}。`);
   }
   return promoted;
 }
@@ -801,38 +806,156 @@ export function resolveEncounterAction(state, encounter, action) {
   return { ok: false, msg: '没有这个应对法子。' };
 }
 
+export function getTravelPlan(state, targetRegionId) {
+  const player = (state && state.player) || {};
+  const target = REGIONS.find((region) => region.id === targetRegionId);
+  if (!target) return null;
+  const isMortal = player.isMortal === true;
+  const realmIdx = isMortal ? -1 : Math.max(0, Math.min(9, Number(player.realmIdx) || 0));
+  const baseDays = Math.max(1, Number(target.travelDays) || 1);
+  const baseMoney = Math.max(0, Number(target.travelCostMoney) || 0);
+
+  let modeName = '徒步雇车';
+  let days = baseDays;
+  let moneyCost = baseMoney;
+  let mpCost = 0;
+  let ambushScale = 1;
+  let desc = '沿官道雇车赶路，耗时耗钱，路途最易撞见截道妖鬼。';
+
+  if (isMortal) {
+    modeName = '徒步雇车';
+    desc = '凡胎走水陆官道，按程付脚费并耗口粮。';
+  } else if (realmIdx === 0) {
+    modeName = '轻身赶路';
+    desc = '炼气初涉，脚力比凡人轻快有限，仍须雇车花钱赶程。';
+  } else if (realmIdx === 1) {
+    modeName = '御风疾行';
+    days = Math.max(1, Math.round(baseDays * 0.65));
+    moneyCost = Math.round(baseMoney * 0.5);
+    mpCost = 10;
+    ambushScale = 0.7;
+    desc = '借微风提速，路程与脚钱省去一截，只耗少量灵气。';
+  } else if (realmIdx === 2) {
+    modeName = '御剑赶路';
+    days = Math.max(1, Math.round(baseDays * 0.45));
+    moneyCost = Math.round(baseMoney * 0.25);
+    mpCost = 14;
+    ambushScale = 0.45;
+    desc = '金丹御剑凌风，耗时减半，偶有高空妖禽窥伺。';
+  } else if (realmIdx === 3) {
+    modeName = '御剑遁空';
+    days = Math.max(1, Math.round(baseDays * 0.25));
+    moneyCost = 0;
+    mpCost = 18;
+    ambushScale = 0.25;
+    desc = '具灵御剑直遁长空，不再花费凡间路费，仅耗灵气。';
+  } else if (realmIdx === 4) {
+    modeName = '御剑遁空';
+    days = Math.max(1, Math.round(baseDays * 0.15));
+    moneyCost = 0;
+    mpCost = 20;
+    ambushScale = 0.12;
+    desc = '元婴横掠云层，一日千里，寻常小妖难以追及。';
+  } else if (realmIdx === 5) {
+    modeName = '缩地成寸';
+    days = 1;
+    moneyCost = 0;
+    mpCost = 20;
+    ambushScale = 0.06;
+    desc = '化神已窥空间皮毛，跨州只需一日与些许灵气。';
+  } else if (realmIdx === 6) {
+    modeName = '缩地成寸';
+    days = 0;
+    moneyCost = 0;
+    mpCost = 18;
+    ambushScale = 0.05;
+    desc = '悟道一步数十里，耗灵气瞬息而至，不废光阴。';
+  } else if (realmIdx === 7 || realmIdx === 8) {
+    modeName = '羽化挪移';
+    days = 0;
+    moneyCost = 0;
+    mpCost = 14;
+    ambushScale = 0;
+    desc = '羽化挪移跨州，瞬息抵达，不受拦路小妖惊扰。';
+  } else {
+    modeName = '仙步跨州';
+    days = 0;
+    moneyCost = 0;
+    mpCost = 10;
+    ambushScale = 0;
+    desc = '登仙一步跨过九州，仅耗十点灵气，瞬息即到。';
+  }
+
+  const curMoney = Math.max(0, Number(player.money) || 0);
+  const curMp = Math.max(0, Number(player.mp) || 0);
+  const underRealm = Number(player.realmIdx || 0) < Number(target.minRealm || 0);
+  const canAffordMoney = curMoney >= moneyCost;
+  const canAffordMp = mpCost <= 0 || curMp >= mpCost;
+
+  return {
+    target,
+    modeName,
+    days,
+    moneyCost,
+    mpCost,
+    ambushScale,
+    desc,
+    underRealm,
+    canAffordMoney,
+    canAffordMp,
+    canTravel: canAffordMoney && canAffordMp,
+  };
+}
+
 export function travelToRegion(state, targetRegionId) {
   const player = state.player;
   const target = REGIONS.find((region) => region.id === targetRegionId);
   if (!target) return { ok: false, msg: '舆图上没有这个地方。' };
   if (player.regionId === target.id) return { ok: false, msg: `人已经在${target.name}了。` };
-  const cost = Number(target.travelCostMoney || 0);
-  if ((Number(player.money) || 0) < cost) {
-    return { ok: false, msg: `去${target.name}要${cost}文路费，钱袋不够。` };
+  const plan = getTravelPlan(state, target.id);
+  if (!plan.canAffordMoney) {
+    return { ok: false, needMoney: true, plan, msg: `去${target.name}要${plan.moneyCost}文路费，钱袋不够。` };
+  }
+  if (!plan.canAffordMp) {
+    return { ok: false, needMp: true, plan, msg: `施展「${plan.modeName}」需要${plan.mpCost}点灵力，当前仅${Math.floor(Number(player.mp) || 0)}点，可先调息回气或服丹。` };
   }
 
-  const underRealm = Number(player.realmIdx || 0) < Number(target.minRealm || 0);
-  player.money -= cost;
-  const days = Math.max(1, Number(target.travelDays) || 1);
-  const { rolledMonth, monthEvents, survivalNote } = consumeDays(state, days);
+  if (plan.moneyCost > 0) player.money = Math.max(0, (Number(player.money) || 0) - plan.moneyCost);
+  if (plan.mpCost > 0) player.mp = Math.max(0, (Number(player.mp) || 0) - plan.mpCost);
+  let rolledMonth = false;
+  let monthEvents = [];
+  let survivalNote = '';
+  if (plan.days > 0) {
+    const consumed = consumeDays(state, plan.days);
+    rolledMonth = consumed.rolledMonth;
+    monthEvents = consumed.monthEvents;
+    survivalNote = consumed.survivalNote || '';
+  }
+
   player.regionId = target.id;
-  // 若当前任务或案卷指向此区域，自动落脚到对应子地点，省去来回翻找
+  // 若当前任务指向此区域，自动落脚到对应子地点，省去来回翻找
   let landSite = getRegionSite(target.id);
   const mission = player.activeMission;
   if (mission && mission.targetRegionId === target.id && mission.targetSiteId) {
     const ms = getRegionSite(target.id, mission.targetSiteId);
     if (ms) landSite = ms;
-  } else if (state.cases && state.cases.activeId) {
-    // 保留在当前逻辑外的默认首据点，由 UI 标识提示
   }
   if (landSite) player.siteId = landSite.id;
-  addChronicle(state, '我', `${player.name}花了${cost}文，赶${days}天路到了${target.name}${landSite ? `·${landSite.name}` : ''}。${survivalNote ? `（${survivalNote}）` : ''}`);
+
+  const costParts = [];
+  if (plan.moneyCost > 0) costParts.push(`${plan.moneyCost}文`);
+  if (plan.mpCost > 0) costParts.push(`灵力${plan.mpCost}`);
+  const timeText = plan.days > 0 ? `耗时${plan.days}天` : '瞬息而至';
+  const costText = costParts.length ? `（${costParts.join(' · ')}，${timeText}）` : `（${timeText}）`;
+  addChronicle(state, '我', `${player.name}${plan.modeName}赶往${target.name}${landSite ? `·${landSite.name}` : ''}${costText}。${survivalNote ? `（${survivalNote}）` : ''}`);
   clampPlayerVitals(state);
 
-  let ambushEncounter = checkKarmaAmbush(state);
-  if (!ambushEncounter) {
+  let ambushEncounter = plan.days > 0 ? checkKarmaAmbush(state) : null;
+  const skipWildAmbush = plan.ambushScale <= 0 || (player.isMortal !== true && Number(player.realmIdx || 0) >= Number(target.minRealm || 0) + 2);
+  if (!ambushEncounter && !skipWildAmbush) {
     const isSurge = state.world && state.world.errorSurgeRegionId === target.id;
-    const ambushChance = isSurge ? 0.34 : (underRealm ? 0.42 : 0.16);
+    const baseAmbush = isSurge ? 0.34 : (plan.underRealm ? 0.42 : 0.16);
+    const ambushChance = baseAmbush * plan.ambushScale;
     if (Math.random() < ambushChance) {
       const ambushEnemy = pickEnemyForRegion(target.id, player.realmIdx, false, player.isMortal === true);
       if (ambushEnemy) {
@@ -844,17 +967,110 @@ export function travelToRegion(state, targetRegionId) {
     }
   }
 
-  const warning = underRealm
+  const warning = plan.underRealm
     ? `此地凶险，推荐${getRealmLabel(target.minRealm, 0)}再来。`
     : '';
   return {
     ok: true,
-    msg: `到了${target.name}${landSite ? `·${landSite.name}` : ''}。${warning}${survivalNote ? `（${survivalNote}）` : ''}`,
+    plan,
+    msg: `${plan.modeName}到了${target.name}${landSite ? `·${landSite.name}` : ''}${costText}。${warning}${survivalNote ? `（${survivalNote}）` : ''}`,
     ambushEncounter,
     ambushEnemy: ambushEncounter ? ambushEncounter.enemy : null,
-    underRealm,
+    underRealm: plan.underRealm,
     rolledMonth,
     monthEvents,
+  };
+}
+
+export function restAndRecover(state, opts = {}) {
+  const player = state && state.player;
+  if (!player) return { ok: false, msg: '没有可用的角色存档。' };
+  ensureV2State(state);
+  const source = opts.source === 'cave' ? 'cave' : 'map';
+  const days = Math.max(1, Math.round(Number(opts.days) || 3));
+  const isMortal = player.isMortal === true;
+
+  if (source === 'cave' && state.cave && state.cave.owned && player.regionId !== state.cave.regionId) {
+    const caveReg = getRegion(state.cave.regionId);
+    return {
+      ok: false,
+      awayFromCave: true,
+      msg: `洞府远在【${caveReg.name}】，须先赶回或传送回洞府再行调息。`,
+    };
+  }
+
+  const derived = computeDerivedStats(state);
+  const curHp = Math.max(0, Number(player.hp) || 0);
+  const curMp = Math.max(0, Number(player.mp) || 0);
+  const hpFull = curHp >= derived.hpMax;
+  const mpFull = isMortal || curMp >= derived.mpMax;
+  if (hpFull && mpFull) {
+    return { ok: false, msg: isMortal ? '气血已经满盈，不必再歇。' : '气血与灵力都已满盈，不必多费光阴。' };
+  }
+
+  const region = getRegion(player.regionId);
+  const site = getRegionSite(region.id, player.siteId);
+  let hpRatio = 0.42;
+  let mpRatio = 0.50;
+  let ambushChance = 0.18;
+  let placeLabel = site ? site.name : region.name;
+
+  if (source === 'cave') {
+    const arrayLevel = Math.max(0, Number(state.cave && state.cave.arrayLevel) || 0);
+    hpRatio = Math.min(1, 0.70 + arrayLevel * 0.06);
+    mpRatio = Math.min(1, 0.80 + arrayLevel * 0.05);
+    ambushChance = 0;
+    placeLabel = (state.cave && state.cave.owned && state.cave.name) ? state.cave.name : '居所';
+  } else if (site && site.isSafe) {
+    hpRatio = 0.55;
+    mpRatio = 0.65;
+    ambushChance = 0;
+  } else if (['xuanan', 'nantian', 'silu_ruin'].includes(region.id)) {
+    ambushChance = 0.28;
+  }
+
+  const { rolledMonth, monthEvents, survivalNote } = consumeDays(state, days);
+  const afterDerived = computeDerivedStats(state);
+  const hpBefore = Math.max(0, Number(player.hp) || 0);
+  const mpBefore = Math.max(0, Number(player.mp) || 0);
+  const hpTarget = Math.min(afterDerived.hpMax, hpBefore + Math.max(1, Math.round(afterDerived.hpMax * hpRatio)));
+  const mpTarget = isMortal
+    ? mpBefore
+    : Math.min(afterDerived.mpMax, mpBefore + Math.max(1, Math.round(afterDerived.mpMax * mpRatio)));
+  player.hp = hpTarget;
+  player.mp = mpTarget;
+  clampPlayerVitals(state);
+
+  const hpGain = Math.max(0, Math.round(player.hp - hpBefore));
+  const mpGain = Math.max(0, Math.round(player.mp - mpBefore));
+
+  let ambushEncounter = null;
+  if (ambushChance > 0 && Math.random() < ambushChance) {
+    const ambushEnemy = pickEnemyForRegion(region.id, player.realmIdx, false, isMortal);
+    if (ambushEnemy) {
+      ambushEncounter = buildEncounter(state, ambushEnemy, {
+        unavoidable: false,
+        reasonText: '野外调息时气息外散，附近游荡的活物摸了过来。',
+      });
+    }
+  }
+
+  const parts = [];
+  if (hpGain > 0) parts.push(`气血+${hpGain}`);
+  if (!isMortal && mpGain > 0) parts.push(`灵力+${mpGain}`);
+  const msg = `在${placeLabel}调息${days}天，${parts.join('、') || '气息平复了些'}。${survivalNote ? `（${survivalNote}）` : ''}`;
+  addChronicle(state, '我', `${player.name}${msg}`);
+  return {
+    ok: true,
+    source,
+    days,
+    hpGain,
+    mpGain,
+    survivalNote,
+    ambushEncounter,
+    rolledMonth,
+    monthEvents,
+    msg,
   };
 }
 
@@ -1611,6 +1827,7 @@ export function getMarketStock(state) {
   if (region.hasMarket) {
     pushItemEntry('herb_qinglu', 10);
     pushItemEntry('herb_chixue', 6);
+    pushItemEntry('cave_return_talisman', 5);
   }
   if (breakthroughId) pushItemEntry(breakthroughId, 2);
   if (region.id === 'yongning') {

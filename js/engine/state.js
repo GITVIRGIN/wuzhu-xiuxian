@@ -606,6 +606,9 @@ export function ensureV2State(state) {
   }
   player.sectTalentTier = Math.max(0, Math.min(3, Math.floor(player.sectTalentTier)));
   if (typeof player.sectHonorTitle !== 'string') player.sectHonorTitle = '';
+  if (typeof player.caveRecallLearned !== 'boolean') {
+    player.caveRecallLearned = Boolean(player.sectId && Number(player.sectRank) >= 1);
+  }
 
   if (!player.equippedGear || typeof player.equippedGear !== 'object') {
     player.equippedGear = { weapon: null, armor: null, talisman: null, ornament: null };
@@ -717,6 +720,20 @@ export function ensureV2State(state) {
     cave.source = cave.owned ? 'bought' : 'none';
   }
   if (typeof cave.name !== 'string') cave.name = cave.owned ? '荒山石洞' : '';
+  if (cave.owned) {
+    if (!cave.regionId || typeof cave.regionId !== 'string') {
+      const sectObj = cave.source === 'sect' && player.sectId
+        ? SECTS.find((s) => s.id === player.sectId)
+        : null;
+      cave.regionId = (sectObj && sectObj.regionId) || player.regionId || 'yongning';
+    }
+  } else if (cave.regionId === undefined) {
+    cave.regionId = null;
+  }
+  if (!state.world || typeof state.world !== 'object') state.world = {};
+  if (!state.world.regionBossCooldowns || typeof state.world.regionBossCooldowns !== 'object' || Array.isArray(state.world.regionBossCooldowns)) {
+    state.world.regionBossCooldowns = {};
+  }
 
   if (!state.cases || typeof state.cases !== 'object') state.cases = {};
   const cases = state.cases;
@@ -1529,6 +1546,19 @@ export function useItem(state, itemId) {
   if (getItemQty(state, itemId) <= 0) return { ok: false, msg: '背包里没有这件物品。' };
   if (item.category === 'breakthrough') return { ok: false, msg: `${item.name}需在冲关时使用。` };
   if (!item.usable) return { ok: false, msg: `${item.name}不能直接使用。` };
+  if (item.learnCaveRecall) {
+    if (state.player.caveRecallLearned === true) {
+      return { ok: false, msg: '已经学会「归府缩地术」，不必再读。' };
+    }
+    removeItem(state, itemId, 1);
+    state.player.caveRecallLearned = true;
+    addChronicle(state, '我', `${state.player.name}研读${item.name}，习得「归府缩地术」。`);
+    return {
+      ok: true,
+      learnedCaveRecall: true,
+      msg: '研读秘卷有得，已习得「归府缩地术」，此后可耗灵力跨州瞬回洞府。',
+    };
+  }
 
   const derived = computeDerivedStats(state);
   const hpBefore = Number(state.player.hp) || 0;

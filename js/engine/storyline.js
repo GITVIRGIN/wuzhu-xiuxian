@@ -190,6 +190,20 @@ export function onStoryCombatWin(state, storyMeta) {
   };
 }
 
+export const REGION_BOSS_COOLDOWN_DAYS = 30;
+
+export function setRegionBossCooldown(state, regionId, days = REGION_BOSS_COOLDOWN_DAYS) {
+  if (!state || !regionId) return 0;
+  if (!state.world || typeof state.world !== 'object') state.world = {};
+  if (!state.world.regionBossCooldowns || typeof state.world.regionBossCooldowns !== 'object' || Array.isArray(state.world.regionBossCooldowns)) {
+    state.world.regionBossCooldowns = {};
+  }
+  const nowDays = Math.max(0, Number(state.clock && state.clock.totalDays) || 0);
+  const readyDay = nowDays + Math.max(0, Math.round(Number(days) || 0));
+  state.world.regionBossCooldowns[regionId] = readyDay;
+  return readyDay;
+}
+
 export function getRegionBossInfo(state, regionId) {
   const cfg = REGION_BOSS_MAP[regionId];
   if (!cfg) return null;
@@ -198,6 +212,10 @@ export function getRegionBossInfo(state, regionId) {
   const mat = cfg.matId ? getItemById(cfg.matId) : null;
   const defeated = Array.isArray(state && state.world && state.world.bossesDefeated)
     && state.world.bossesDefeated.includes(enemy.id);
+  const nowDays = Math.max(0, Number(state && state.clock && state.clock.totalDays) || 0);
+  const cdMap = (state && state.world && state.world.regionBossCooldowns) || {};
+  const readyDay = Math.max(0, Number(cdMap[regionId]) || 0);
+  const cooldownDaysLeft = Math.max(0, Math.ceil(readyDay - nowDays));
   return {
     regionId,
     siteId: cfg.siteId,
@@ -206,5 +224,8 @@ export function getRegionBossInfo(state, regionId) {
     matName: mat ? mat.name : '',
     recommendedRealm: cfg.recommendedRealm,
     defeated,
+    cooldownDaysLeft,
+    onCooldown: cooldownDaysLeft > 0,
+    cooldownTotalDays: REGION_BOSS_COOLDOWN_DAYS,
   };
 }

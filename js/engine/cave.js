@@ -1,3 +1,4 @@
+import { REGIONS, SECTS, getRegionSite } from '../data/world.js';
 import { getItemById, getSkillById } from '../data/items-skills.js';
 import {
   CAVE_ARRAY_LEVELS,
@@ -6,6 +7,7 @@ import {
 } from '../data/affixes.js';
 import {
   ensureV2State,
+  clampPlayerVitals,
   addChronicle,
   addItem,
   removeItem,
@@ -32,11 +34,127 @@ function findArrayLevel(level) {
   return CAVE_ARRAY_LEVELS.find((row) => row.level === num) || UNBUILT_ARRAY;
 }
 
+function getRegionObj(regionId) {
+  return REGIONS.find((r) => r.id === regionId) || REGIONS[0];
+}
+
+function getSafeSiteForRegion(regionId) {
+  const reg = getRegionObj(regionId);
+  if (!reg || !Array.isArray(reg.sites) || reg.sites.length === 0) return null;
+  return reg.sites.find((s) => s && s.isSafe) || reg.sites[0];
+}
+
+export function isPlayerAtCave(state) {
+  ensureV2State(state);
+  const cave = state.cave || {};
+  const player = state.player || {};
+  const owned = Boolean(cave.owned);
+  const curReg = getRegionObj(player.regionId);
+  if (!owned) {
+    return {
+      owned: false,
+      atCave: true,
+      caveRegionId: null,
+      caveRegionName: '',
+      currentRegionId: curReg ? curReg.id : (player.regionId || 'yongning'),
+      currentRegionName: curReg ? curReg.name : '',
+    };
+  }
+  const caveRegionId = cave.regionId || (player.regionId || 'yongning');
+  const caveReg = getRegionObj(caveRegionId);
+  return {
+    owned: true,
+    atCave: player.regionId === caveRegionId,
+    caveRegionId,
+    caveRegionName: caveReg ? caveReg.name : caveRegionId,
+    currentRegionId: curReg ? curReg.id : (player.regionId || 'yongning'),
+    currentRegionName: curReg ? curReg.name : '',
+  };
+}
+
+function guardAtCave(state) {
+  const loc = isPlayerAtCave(state);
+  if (loc.owned && !loc.atCave) {
+    return {
+      ok: false,
+      awayFromCave: true,
+      msg: `洞府远在【${loc.caveRegionName}】，须先赶回或传送回洞府再行操持。`,
+    };
+  }
+  return null;
+}
+
+export function getCaveRecallCost(state) {
+  const realmIdx = Math.max(0, Number(state && state.player && state.player.realmIdx) || 0);
+  if (realmIdx <= 1) return 25;
+  if (realmIdx <= 3) return 20;
+  if (realmIdx <= 5) return 15;
+  return 10;
+}
+
+export function teleportToCaveByTalisman(state) {
+  ensureV2State(state);
+  const player = state.player;
+  const loc = isPlayerAtCave(state);
+  if (!loc.owned || !loc.caveRegionId) return { ok: false, msg: '名下还没有洞府，用不上归府符。' };
+  if (loc.atCave) return { ok: false, msg: `人已经在【${loc.caveRegionName}】洞府附近了。` };
+  if (getItemQty(state, 'cave_return_talisman') < 1) {
+    return { ok: false, msg: '背囊里没有「缩地归府符」，可在坊市购买或宗门藏经阁兑换。' };
+  }
+  removeItem(state, 'cave_return_talisman', 1);
+  player.regionId = loc.caveRegionId;
+  const site = getSafeSiteForRegion(loc.caveRegionId) || getRegionSite(loc.caveRegionId);
+  if (site) player.siteId = site.id;
+  const msg = `捏碎「缩地归府符」，瞬息挪回【${loc.caveRegionName}】的${state.cave.name || '自家洞府'}。`;
+  addChronicle(state, '洞府', `${player.name}${msg}`);
+  return { ok: true, method: 'talisman', regionId: loc.caveRegionId, msg };
+}
+
+export function teleportToCaveByArt(state) {
+  ensureV2State(state);
+  const player = state.player;
+  const loc = isPlayerAtCave(state);
+  if (!loc.owned || !loc.caveRegionId) return { ok: false, msg: '名下还没有洞府，无处可归。' };
+  if (player.caveRecallLearned !== true) {
+    return { ok: false, msg: '尚未习得「归府缩地术」，可晋升宗门内门、藏经阁兑换秘卷或金丹期在洞府参悟。' };
+  }
+  if (loc.atCave) return { ok: false, msg: `人已经在【${loc.caveRegionName}】洞府附近了。` };
+  const mpCost = getCaveRecallCost(state);
+  if ((Number(player.mp) || 0) < mpCost) {
+    return { ok: false, needMp: true, mpCost, msg: `施展「归府缩地术」需${mpCost}点灵力，当前仅${Math.floor(Number(player.mp) || 0)}点。` };
+  }
+  player.mp = Math.max(0, (Number(player.mp) || 0) - mpCost);
+  clampPlayerVitals(state);
+  player.regionId = loc.caveRegionId;
+  const site = getSafeSiteForRegion(loc.caveRegionId) || getRegionSite(loc.caveRegionId);
+  if (site) player.siteId = site.id;
+  const msg = `催动「归府缩地术」（耗${mpCost}灵力），瞬息回到【${loc.caveRegionName}】的${state.cave.name || '自家洞府'}。`;
+  addChronicle(state, '洞府', `${player.name}${msg}`);
+  return { ok: true, method: 'art', mpCost, regionId: loc.caveRegionId, msg };
+}
+
+export function comprehendCaveRecallArt(state) {
+  ensureV2State(state);
+  const player = state.player;
+  if (player.caveRecallLearned === true) return { ok: false, msg: '已经习得「归府缩地术」。' };
+  const guard = guardAtCave(state);
+  if (guard) return guard;
+  if (!state.cave.owned) return { ok: false, msg: '先置办自家洞府，再定下缩地印记。' };
+  if ((Number(player.realmIdx) || 0) < 2) return { ok: false, msg: '自行参悟缩地印记需金丹初期修为；更早想学可升至宗门内门或在藏经阁兑换秘卷。' };
+  if ((Number(player.shards) || 0) < 1) return { ok: false, msg: '参悟缩地印记需1片碎箓。' };
+  player.shards -= 1;
+  player.caveRecallLearned = true;
+  const msg = `在${state.cave.name || '洞府'}立下灵印，耗1片碎箓悟出「归府缩地术」，此后可耗灵力跨州瞬回洞府。`;
+  addChronicle(state, '洞府', `${player.name}${msg}`);
+  return { ok: true, msg };
+}
+
 export function getCaveArrayInfo(state) {
   ensureV2State(state);
   const cave = state.cave;
   const player = state.player || {};
   const owned = Boolean(cave.owned);
+  const loc = isPlayerAtCave(state);
   const current = owned ? findArrayLevel(cave.arrayLevel) : UNBUILT_ARRAY;
   const next = owned
     ? (current.level <= 0
@@ -51,6 +169,9 @@ export function getCaveArrayInfo(state) {
   return {
     owned,
     caveName,
+    regionId: loc.caveRegionId,
+    regionName: loc.caveRegionName,
+    atCave: loc.atCave,
     source: cave.source || 'none',
     plotsUnlocked,
     hasFurnace: owned && Boolean(cave.hasFurnace),
@@ -100,6 +221,9 @@ export function getCaveAcquireOptions(state) {
   const sectContrib = Number(player.sectContrib) || 0;
   const isMortal = player.isMortal === true;
   const realmIdx = Number(player.realmIdx) || 0;
+  const curReg = getRegionObj(player.regionId);
+  const sectObj = hasSect ? SECTS.find((s) => s.id === player.sectId) : null;
+  const sectReg = sectObj ? getRegionObj(sectObj.regionId) : null;
 
   return [
     {
@@ -107,7 +231,7 @@ export function getCaveAcquireOptions(state) {
       name: '盘下荒山石洞',
       costText: '180文 · 碎箓1片',
       available: !isMortal && money >= 180 && shards >= 1,
-      desc: '花钱买处清净山洞，得个毛坯石洞。聚灵阵、药田和丹炉都要自己慢慢置办。',
+      desc: `在当前【${curReg.name}】买处清净山洞，得个毛坯石洞。聚灵阵、药田和丹炉都要自己慢慢置办。`,
       reason: isMortal
         ? '先引气入道再买洞府。'
         : (money < 180 ? `钱袋还差${180 - money}文。` : (shards < 1 ? '还缺1片碎箓立契。' : '')),
@@ -117,7 +241,7 @@ export function getCaveAcquireOptions(state) {
       name: '向宗门申领洞府',
       costText: sectRank >= 1 ? '内门免费申领' : '需内门身份 或 40宗门贡献',
       available: !isMortal && hasSect && (sectRank >= 1 || sectContrib >= 40),
-      desc: '找宗门执事登记一间山门洞府，自带一块已经翻松的药田。',
+      desc: `在宗门驻地${sectReg ? `【${sectReg.name}】` : ''}登记一间山门洞府，自带一块已经翻松的药田。`,
       reason: !hasSect
         ? '还没拜入宗门。'
         : ((sectRank < 1 && sectContrib < 40) ? `外门申领需40点贡献（现有${sectContrib}点），或晋升内门。` : ''),
@@ -127,7 +251,7 @@ export function getCaveAcquireOptions(state) {
       name: '筑基清场占无主旧洞',
       costText: '需筑基期 · 碎箓2片 · 3天',
       available: !isMortal && realmIdx >= 1 && shards >= 2,
-      desc: '抹掉荒山旧洞里残余的禁制，直接搬进去白占一处，里头自带一块荒药田。',
+      desc: `抹掉当前【${curReg.name}】荒山旧洞里残余的禁制，直接搬进去占下一处，带一块荒药田。`,
       reason: realmIdx < 1
         ? '境界不到筑基，破不开旧洞残禁。'
         : (shards < 2 ? `还缺${2 - shards}片碎箓破禁。` : ''),
@@ -150,13 +274,15 @@ export function acquireCave(state, method) {
     state.cave.owned = true;
     state.cave.source = 'bought';
     state.cave.name = '荒山石洞';
+    state.cave.regionId = player.regionId || 'yongning';
     state.cave.arrayLevel = 0;
     state.cave.plotsUnlocked = 0;
     state.cave.hasFurnace = false;
-    addChronicle(state, '洞府', `${player.name}花了180文和1片碎箓，盘下一处毛坯荒山石洞。`);
+    const regName = getRegionObj(state.cave.regionId).name;
+    addChronicle(state, '洞府', `${player.name}花了180文和1片碎箓，在【${regName}】盘下一处毛坯荒山石洞。`);
     return {
       ok: true,
-      msg: '立契交钱，这处荒山石洞归你了。里头光秃秃的，聚灵阵、药田和丹炉都得慢慢添置。',
+      msg: `立契交钱，【${regName}】这处荒山石洞归你了。里头光秃秃的，聚灵阵、药田和丹炉都得慢慢添置。`,
       info: getCaveArrayInfo(state),
     };
   }
@@ -164,16 +290,19 @@ export function acquireCave(state, method) {
     if ((Number(player.sectRank) || 0) < 1) {
       player.sectContrib = Math.max(0, (Number(player.sectContrib) || 0) - 40);
     }
+    const sectObj = SECTS.find((s) => s.id === player.sectId);
     state.cave.owned = true;
     state.cave.source = 'sect';
     state.cave.name = '山门洞府';
+    state.cave.regionId = (sectObj && sectObj.regionId) || player.regionId || 'yongning';
     state.cave.arrayLevel = 0;
     state.cave.plotsUnlocked = 1;
     state.cave.hasFurnace = false;
-    addChronicle(state, '洞府', `${player.name}在宗门登记领下一处山门洞府，带一块开好的药田。`);
+    const regName = getRegionObj(state.cave.regionId).name;
+    addChronicle(state, '洞府', `${player.name}在【${regName}】宗门登记领下一处山门洞府，带一块开好的药田。`);
     return {
       ok: true,
-      msg: '执事发了山门洞府钥匙，里头有一块翻松的药田，阵法和丹炉还得自己置办。',
+      msg: `执事发了【${regName}】山门洞府钥匙，里头有一块翻松的药田，阵法和丹炉还得自己置办。`,
       info: getCaveArrayInfo(state),
     };
   }
@@ -182,13 +311,15 @@ export function acquireCave(state, method) {
   state.cave.owned = true;
   state.cave.source = 'claimed';
   state.cave.name = '无主旧洞';
+  state.cave.regionId = player.regionId || 'yongning';
   state.cave.arrayLevel = 0;
   state.cave.plotsUnlocked = 1;
   state.cave.hasFurnace = false;
-  addChronicle(state, '洞府', `${player.name}花了三天抹掉荒山禁制，占下一处无主旧洞。`);
+  const regName = getRegionObj(state.cave.regionId).name;
+  addChronicle(state, '洞府', `${player.name}花了三天抹掉【${regName}】荒山禁制，占下一处无主旧洞。`);
   return {
     ok: true,
-    msg: '残禁总算撬开了，这座无主旧洞往后归你使。扫出满地碎石后，腾出一块勉强能种草的药田。',
+    msg: `残禁总算撬开了，【${regName}】这座无主旧洞往后归你使。扫出满地碎石后，腾出一块勉强能种草的药田。`,
     info: getCaveArrayInfo(state),
   };
 }
@@ -196,6 +327,8 @@ export function acquireCave(state, method) {
 export function unlockCavePlot(state) {
   ensureV2State(state);
   if (!state.cave.owned) return { ok: false, msg: '还没置办洞府，没地可开。' };
+  const guard = guardAtCave(state);
+  if (guard) return guard;
   const cur = Math.max(0, Math.min(3, Number(state.cave.plotsUnlocked) || 0));
   if (cur >= 3) return { ok: false, msg: '三块药田全都开垦好了。' };
   const cost = PLOT_UNLOCK_COSTS[cur];
@@ -217,6 +350,8 @@ export function unlockCavePlot(state) {
 export function buyCaveFurnace(state) {
   ensureV2State(state);
   if (!state.cave.owned) return { ok: false, msg: '先得有座洞府，不然丹炉没地方搁。' };
+  const guard = guardAtCave(state);
+  if (guard) return guard;
   if (state.cave.hasFurnace) return { ok: false, msg: '洞里已经支起丹炉了。' };
   const player = state.player;
   if ((Number(player.money) || 0) < FURNACE_COST) {
@@ -237,6 +372,8 @@ export function upgradeCaveArray(state) {
   if (!state.cave.owned) {
     return { ok: false, msg: '还没置办洞府，没处埋阵基。' };
   }
+  const guard = guardAtCave(state);
+  if (guard) return guard;
   const info = getCaveArrayInfo(state);
   if (!info.next) {
     return { ok: false, msg: '聚灵阵已经布到洞天聚灵阵，再往上没路了。', info };
@@ -278,6 +415,8 @@ export function upgradeCaveArray(state) {
 export function plantHerb(state, plotIdx, seedId) {
   ensureV2State(state);
   if (!state.cave.owned) return { ok: false, msg: '还没置办洞府，没药田可种。' };
+  const guard = guardAtCave(state);
+  if (guard) return guard;
   const idx = Math.floor(Number(plotIdx));
   if (!(idx >= 0 && idx < 3)) return { ok: false, msg: '药圃最多只有三块地。' };
   if (idx >= (Number(state.cave.plotsUnlocked) || 0)) {
@@ -331,6 +470,8 @@ export function tickCavePlots(state, days) {
 
 export function harvestPlot(state, plotIdx) {
   ensureV2State(state);
+  const guard = guardAtCave(state);
+  if (guard) return guard;
   const idx = Math.floor(Number(plotIdx));
   if (!(idx >= 0 && idx < 3)) return { ok: false, msg: '药圃只有三块地。' };
   const plot = state.cave.plots[idx];
@@ -371,6 +512,8 @@ export function harvestPlot(state, plotIdx) {
 export function brewRecipe(state, recipeId, mode = 'gentle') {
   ensureV2State(state);
   if (!state.cave.owned) return { ok: false, msg: '先得有座洞府，不然丹炉没地方搁。' };
+  const guard = guardAtCave(state);
+  if (guard) return guard;
   if (!state.cave.hasFurnace) return { ok: false, msg: '洞里还没置办丹炉，开不了炉。' };
   const recipe = getRecipeById(recipeId);
   if (!recipe) return { ok: false, msg: '丹方架上没有这一张。' };
@@ -459,6 +602,8 @@ export function brewRecipe(state, recipeId, mode = 'gentle') {
 
 export function comprehendSkill(state, skillId, lockedAffixId = null, payMode = 'shards') {
   ensureV2State(state);
+  const guard = guardAtCave(state);
+  if (guard) return guard;
   const player = state.player;
   const skill = getSkillById(skillId);
   if (!skill) return { ok: false, msg: '没有这门功法。' };

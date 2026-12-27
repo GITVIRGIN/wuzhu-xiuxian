@@ -301,11 +301,12 @@ function adjustSectLeaderAffinity(state, sect, delta) {
   return leader;
 }
 
-function upgradeCaveForTier(state, rank, mode) {
+function upgradeCaveForTier(state, rank, mode, sect) {
   if (!state.cave || typeof state.cave !== 'object') {
-    state.cave = { owned: false, source: 'none', name: '', arrayLevel: 0, plotsUnlocked: 0, hasFurnace: false, plots: [] };
+    state.cave = { owned: false, source: 'none', name: '', regionId: null, arrayLevel: 0, plotsUnlocked: 0, hasFurnace: false, plots: [] };
   }
   const c = state.cave;
+  const sectRegionId = (sect && sect.regionId) || (state.player && state.player.regionId) || 'yongning';
   let upgraded = false;
   if (rank >= 3) {
     if (!c.owned || (Number(c.arrayLevel) || 0) < 2 || (Number(c.plotsUnlocked) || 0) < 2 || !c.hasFurnace) {
@@ -314,6 +315,7 @@ function upgradeCaveForTier(state, rank, mode) {
     c.owned = true;
     c.source = 'sect';
     c.name = '宗门圣子洞府';
+    c.regionId = sectRegionId;
     c.arrayLevel = Math.max(Number(c.arrayLevel) || 0, 2);
     c.plotsUnlocked = Math.max(Number(c.plotsUnlocked) || 0, 2);
     c.hasFurnace = true;
@@ -323,6 +325,7 @@ function upgradeCaveForTier(state, rank, mode) {
     }
     c.owned = true;
     c.source = 'sect';
+    c.regionId = sectRegionId;
     if (!c.name || c.name === '山门洞府' || c.name === '粗陋石洞') {
       c.name = '宗门真传洞府';
     }
@@ -333,6 +336,7 @@ function upgradeCaveForTier(state, rank, mode) {
     if (!c.owned) upgraded = true;
     c.owned = true;
     c.source = 'sect';
+    c.regionId = sectRegionId;
     if (!c.name) c.name = '山门洞府';
     c.arrayLevel = Math.max(Number(c.arrayLevel) || 0, 0);
     c.plotsUnlocked = Math.max(Number(c.plotsUnlocked) || 0, 1);
@@ -438,7 +442,11 @@ export function applySectTalentPlacement(state, sectId, opts = {}) {
         leaderName = leader.name;
       }
     }
-    caveUpgraded = upgradeCaveForTier(state, ev.rank, mode);
+    caveUpgraded = upgradeCaveForTier(state, ev.rank, mode, sect);
+    if (player.sectRank >= 1 && !player.caveRecallLearned) {
+      player.caveRecallLearned = true;
+      grantedSkills.push('归府缩地术');
+    }
     player.sectTierClaimed[sect.id] = ev.rank;
   } else {
     isRepeatClaim = ev.rank > 0;

@@ -1,9 +1,12 @@
 import {
   REALMS,
   ORIGINS,
+  REGIONS,
   BREAKTHROUGH_FATES,
+  getRegionSite,
 } from '../data/world.js';
 import { getItemById, getSkillById } from '../data/items-skills.js';
+import { pickEnemyForRegion } from '../data/enemies.js';
 import {
   getRealmLabel,
   getBiguStatus,
@@ -14,8 +17,8 @@ import {
   removeItem,
   getItemQty,
 } from './state.js';
-import { consumeDays, estimateFoodDaysAvailable, checkKarmaAmbush } from './world-sim.js';
-import { getCaveArrayInfo } from './cave.js';
+import { consumeDays, estimateFoodDaysAvailable, checkKarmaAmbush, buildEncounter } from './world-sim.js';
+import { getCaveArrayInfo, isPlayerAtCave } from './cave.js';
 
 function clampStageIdx(realm, stageIdx) {
   return Math.max(0, Math.min(realm.stageNames.length - 1, Math.floor(Number(stageIdx) || 0)));
@@ -158,7 +161,63 @@ function getRealmMedBase(realmIdx) {
   return REALM_MED_BASE[idx] || (2 + idx);
 }
 
-export function getBreakthroughInfo(state) {
+export function getBreakthroughLocationRisk(state, source = 'cave', isMajor = false) {
+  const player = (state && state.player) || {};
+  const caveStatus = isPlayerAtCave(state);
+  if (source === 'cave' && caveStatus.owned && caveStatus.atCave) {
+    return {
+      source,
+      riskLevel: 'safe',
+      label: '自家洞府 · 护阵安稳',
+      minorBonus: 0.04,
+      dangerPenalty: 0,
+      tribMul: 0.92,
+      ambushChance: 0,
+      warning: '',
+    };
+  }
+  const region = REGIONS.find((r) => r.id === player.regionId) || REGIONS[0];
+  const site = getRegionSite(region.id, player.siteId);
+  if (site && site.isSafe) {
+    return {
+      source,
+      riskLevel: 'low',
+      label: '安全据点 · 较为安稳',
+      minorBonus: 0,
+      dangerPenalty: 0,
+      tribMul: 1.0,
+      ambushChance: isMajor ? 0.10 : 0.04,
+      warning: '',
+    };
+  }
+  const extremeRegion = ['xuanan', 'nantian', 'silu_ruin'].includes(region.id)
+    || Number(region.minRealm || 0) > Number(player.realmIdx || 0);
+  if (extremeRegion) {
+    return {
+      source,
+      riskLevel: 'extreme',
+      label: '绝地破境 · 极度凶险',
+      minorBonus: 0,
+      dangerPenalty: 0.20,
+      tribMul: 1.32,
+      ambushChance: isMajor ? 0.65 : 0.45,
+      warning: '身处绝地强行破境，灵气剧震极易引来悍敌偷袭并加重雷劫反噬！强烈建议返回洞府或安稳据点再冲关。',
+    };
+  }
+  return {
+    source,
+    riskLevel: 'high',
+    label: '野外险地 · 易遭窥伺',
+    minorBonus: 0,
+    dangerPenalty: 0.12,
+    tribMul: 1.18,
+    ambushChance: isMajor ? 0.45 : 0.28,
+    warning: '此处为野外险地，破境灵气外泄易惊动附近妖鬼或劫修趁虚偷袭！建议先回洞府或切换至安全据点。',
+  };
+}
+
+export function getBreakthroughInfo(state, opts = {}) {
+  const source = opts.source === 'map' ? 'map' : 'cave';
   const player = state.player;
   const realmIdx = Math.max(0, Math.min(REALMS.length - 1, Number(player.realmIdx) || 0));
   const realm = REALMS[realmIdx] || REALMS[0];
@@ -221,14 +280,17 @@ export function getBreakthroughInfo(state) {
   const companionGuard = hasNext ? getCompanionGuardInfo(state) : null;
   const caveInfo = getCaveArrayInfo(state);
   const debt = Math.max(0, Number(player.debt) || 0);
-  const minorSuccessRate = realmIdx === 0
+  const locationRisk = getBreakthroughLocationRisk(state, source, isMajor);
+  const isWildDanger = locationRisk.riskLevel === 'high' || locationRisk.riskLevel === 'extreme';
+  const minorSuccessRate = (realmIdx === 0 && !isWildDanger)
     ? 1
     : Math.max(
-      0.45,
+      0.35,
       Math.min(
-        0.95,
+        0.96,
         0.88 - realmIdx * 0.06 + (Number(caveInfo.level) || 0) * 0.03
           + (mentorGuard ? 0.08 : 0) + (companionGuard ? companionGuard.minorBonus : 0)
+          + (locationRisk.minorBonus || 0) - (locationRisk.dangerPenalty || 0)
           - Math.min(0.25, debt * 0.04),
       ),
     );
@@ -247,6 +309,7 @@ export function getBreakthroughInfo(state) {
     minorDays: isMajor ? 0 : (Number(minorCfg.days) || 3),
     minorSuccessRate,
     minorSuccessPct: Math.round(minorSuccessRate * 100),
+    locationRisk,
     nextRealmLabel,
     currentRealmLabel: getRealmLabel(realmIdx, stageIdx),
     realmIdx,
@@ -306,10 +369,20 @@ export function getMeditationOptions(state) {
   ];
 }
 
-export function meditate(state, modeOrDays = 'bare') {
+export function meditate(state, modeOrDays = 'bare', opts = {}) {
   const player = state.player;
   if (player.isMortal === true) {
     return { ok: false, msg: '还没引气入道，空坐一夜也聚不起灵气。' };
+  }
+  if (opts.fromCave) {
+    const caveLoc = isPlayerAtCave(state);
+    if (caveLoc.owned && !caveLoc.atCave) {
+      return {
+        ok: false,
+        awayFromCave: true,
+        msg: `洞府远在【${caveLoc.caveRegionName}】，须先赶回或传送回洞府再闭关。`,
+      };
+    }
   }
   const mode = typeof modeOrDays === 'string' ? modeOrDays : 'bare';
   const options = getMeditationOptions(state);
@@ -410,9 +483,10 @@ function applyMajorSuccess(state, oldLabel) {
   return choices;
 }
 
-export function attemptBreakthrough(state, method = 'brute') {
+export function attemptBreakthrough(state, method = 'brute', opts = {}) {
   const player = state.player;
-  const info = getBreakthroughInfo(state);
+  const info = getBreakthroughInfo(state, opts);
+  const risk = info.locationRisk || getBreakthroughLocationRisk(state, opts.source || 'cave', info.isMajor);
   const major = info.isMajor;
 
   if (!info.canBreak) {
@@ -420,6 +494,35 @@ export function attemptBreakthrough(state, method = 'brute') {
       ok: false,
       major,
       msg: info.reason || '修为或破境丹不够，冲关还差一截。',
+      info,
+    };
+  }
+
+  const triggerAmbush = opts.forceAmbush === true
+    || (!opts.skipAmbush && risk.ambushChance > 0 && Math.random() < risk.ambushChance);
+  if (triggerAmbush) {
+    const derivedNow = computeDerivedStats(state);
+    const backlashPct = risk.riskLevel === 'extreme' ? 0.14 : 0.08;
+    const hpLost = Math.max(1, Math.round(derivedNow.hpMax * backlashPct));
+    player.hp = Math.max(1, (Number(player.hp) || 1) - hpLost);
+    clampPlayerVitals(state);
+    const ambushEnemy = pickEnemyForRegion(player.regionId, player.realmIdx, false, false);
+    const ambushEncounter = ambushEnemy
+      ? buildEncounter(state, ambushEnemy, {
+        unavoidable: true,
+        reasonText: '险地破境灵气外泄，这东西趁你行功不备扑了上来！',
+      })
+      : null;
+    const msg = `险地破境惊动了附近活物，气机被打断反噬${hpLost}点气血（丹药与碎箓未损）。`;
+    addChronicle(state, '突破', `${player.name}${msg}`);
+    return {
+      ok: false,
+      interrupted: true,
+      major,
+      hpLost,
+      ambushEncounter,
+      ambushEnemy,
+      msg,
       info,
     };
   }
@@ -528,7 +631,7 @@ export function attemptBreakthrough(state, method = 'brute') {
     ),
   );
   const methodMult = targetMethod === 'ledger' ? 0.3 : (targetMethod === 'incense' ? 0.45 : 1);
-  const baseDamage = (Number(realm.tribulationDmg) || 20) * (1.6 + info.realmIdx * 0.5);
+  const baseDamage = (Number(realm.tribulationDmg) || 20) * (1.6 + info.realmIdx * 0.5) * (Number(risk.tribMul) || 1);
   const damage = Math.max(
     1,
     Math.round(baseDamage * (1 - tribReduce) * methodMult - (Number(derived.def) || 0) * 0.35),

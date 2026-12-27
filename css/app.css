@@ -4658,3 +4658,68 @@ img {
   padding: 8px 9px;
   border-left: 3px solid var(--primary);
 }
+
+/* ---------- V25: Cave Binding, Travel Tiers, Risk Breakthrough, Boss CD ---------- */
+
+.cave-away-panel {
+  margin: 10px 0 12px;
+  padding: 12px;
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--cinnabar);
+}
+
+.cave-away-title {
+  font-family: var(--serif);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+
+.cave-away-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.cave-away-hint {
+  font-size: 12px;
+  color: var(--ink-2);
+  line-height: 1.5;
+  margin-top: 8px;
+}
+
+.cave-rest-bar {
+  margin: 8px 0 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bt-risk-box {
+  margin: 8px 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--primary);
+  background: var(--paper-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.bt-risk-box.high {
+  border-left-color: #B36A2B;
+  color: #6E3F14;
+}
+
+.bt-risk-box.extreme {
+  border-left-color: var(--cinnabar);
+  color: var(--cinnabar);
+  font-weight: 600;
+}
+
+.boss-card.cooldown {
+  opacity: 0.78;
+  border-left-color: var(--line);
+}
