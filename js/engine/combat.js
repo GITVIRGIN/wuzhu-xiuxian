@@ -16,9 +16,9 @@ import {
 } from './state.js';
 import { recordMissionProgress } from './world-sim.js';
 import { buildNpcEnemy } from './npc-social.js';
-import { recordCaseCombatWin } from './cases.js';
+import { recordCaseCombatWin, advanceActiveCase } from './cases.js';
 import { checkMartialAscension } from './mortal.js';
-import { onStoryCombatWin, setRegionBossCooldown, REGION_BOSS_COOLDOWN_DAYS } from './storyline.js';
+import { getMainStoryStatus, onStoryCombatWin, setRegionBossCooldown, REGION_BOSS_COOLDOWN_DAYS } from './storyline.js';
 import { onSecretRealmWin } from './crisis.js';
 
 let combatSeq = 0;
@@ -1028,7 +1028,8 @@ function settleCombat(session, state) {
     rewards.money = moneyGain;
     rewards.shards = shardGain;
 
-    let dropCount = 0;
+    const activeMission = player.activeMission;
+    let targetDropCount = 0;
     for (const drop of enemy.dropTable || []) {
       if (!drop || !drop.itemId) continue;
       const chance = Math.min(1, Math.max(0, Number(drop.chance) || 0) * derived.lootMul);
@@ -1036,16 +1037,34 @@ function settleCombat(session, state) {
       const qty = Math.max(1, Math.floor(Number(drop.qty) || 1));
       if (addItem(state, drop.itemId, qty)) {
         rewards.items.push({ id: drop.itemId, qty });
-        dropCount += qty;
+        if (activeMission && activeMission.targetType === 'collect' && drop.itemId === activeMission.targetItemId) {
+          targetDropCount += qty;
+        }
       }
     }
-    if (dropCount > 0) recordMissionProgress(state, 'collect', dropCount);
+    if (shardGain > 0 && activeMission && activeMission.targetType === 'collect' && activeMission.targetItemId === 'xuanlu_shard') {
+      targetDropCount += shardGain;
+    }
+
+    const mt = session.opts && session.opts.missionType;
+    if (activeMission && activeMission.targetType === 'collect') {
+      if (targetDropCount > 0) {
+        rewards.missionProgress = recordMissionProgress(state, 'collect', targetDropCount);
+      } else if (mt === 'collect') {
+        if (activeMission.targetItemId) addItem(state, activeMission.targetItemId, 1);
+        rewards.missionProgress = recordMissionProgress(state, 'collect', 1);
+      }
+    }
 
     if (kind === 'wild' || kind === 'boss') {
-      recordMissionProgress(state, 'hunt', 1);
-      const mt = session.opts && session.opts.missionType;
-      if (mt && mt !== 'hunt' && (mt !== 'collect' || dropCount === 0)) {
-        recordMissionProgress(state, mt, 1);
+      const huntProg = recordMissionProgress(state, 'hunt', 1);
+      if (huntProg) rewards.missionProgress = huntProg;
+      if (activeMission && activeMission.targetType === 'boss_bounty' && (mt === 'boss_bounty' || enemy.id === activeMission.targetEnemyId)) {
+        rewards.missionProgress = recordMissionProgress(state, 'boss_bounty', 1);
+      }
+      if (mt && !['hunt', 'collect', 'boss_bounty'].includes(mt)) {
+        const extraProg = recordMissionProgress(state, mt, 1);
+        if (extraProg) rewards.missionProgress = extraProg;
       }
     }
     if (enemy.isBoss) {
@@ -1056,8 +1075,23 @@ function settleCombat(session, state) {
       if (!state.world.bossesDefeated.includes(enemy.id)) state.world.bossesDefeated.push(enemy.id);
       player.reputation = (Number(player.reputation) || 0) + 5;
     }
-    if (session.opts && session.opts.storyMeta) {
-      const storyWin = onStoryCombatWin(state, session.opts.storyMeta);
+    let storyMeta = session.opts && session.opts.storyMeta;
+    if (!storyMeta) {
+      const stStatus = getMainStoryStatus(state);
+      if (
+        stStatus && !stStatus.allDone && stStatus.isCombatStep
+        && stStatus.inTargetRegion && !stStatus.realmLocked
+        && stStatus.step && stStatus.step.combatEnemyId === enemy.id
+      ) {
+        storyMeta = {
+          chapterId: stStatus.chapter.id,
+          chapterIdx: stStatus.chapterIdx,
+          stepIdx: stStatus.stepIdx,
+        };
+      }
+    }
+    if (storyMeta) {
+      const storyWin = onStoryCombatWin(state, storyMeta);
       if (storyWin) {
         rewards.storyWin = storyWin;
         addLog(session, `主线推进·${storyWin.chapterTitle}：${storyWin.text}`, 'system', { kind: 'story' });
@@ -1231,7 +1265,20 @@ function settleCombat(session, state) {
     const cleared = recordCaseCombatWin(state, session.caseId, enemy.id, session.caseStepIdx);
     rewards.caseCleared = Boolean(cleared);
     if (cleared) {
-      addLog(session, '这一战的动静传回案头，案卷上又多了一笔实证。', 'system', { kind: 'case' });
+      const adv = advanceActiveCase(state);
+      if (adv && adv.ok && !adv.needCombat) {
+        rewards.caseAdvance = adv;
+        addLog(
+          session,
+          adv.readyToClose
+            ? `黑山案卷线索已齐，可回案头落印结案！`
+            : `黑山案卷自动推进：${adv.clue || '已记下这一笔实证'}。`,
+          'system',
+          { kind: 'case' },
+        );
+      } else {
+        addLog(session, '这一战的动静传回案头，案卷上又多了一笔实证。', 'system', { kind: 'case' });
+      }
     }
   }
 

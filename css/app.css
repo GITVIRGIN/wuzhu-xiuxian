@@ -1743,6 +1743,16 @@ img {
   font-size: 13px;
 }
 
+.result-line .k {
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.result-line .v {
+  text-align: right;
+  word-break: break-word;
+}
+
 /* ---------- Toast ---------- */
 
 .toast-root {

@@ -135,7 +135,6 @@ export function advanceMainStoryStep(state, choiceIdx = 0) {
       enemy: { ...baseEnemy },
       combatOpts: {
         kind: 'boss',
-        isRegionBoss: true,
         regionId: chapter.regionId,
         storyMeta: { chapterId: chapter.id, chapterIdx, stepIdx },
       },

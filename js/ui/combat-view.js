@@ -350,6 +350,24 @@ export function createCombatController({ rootEl, ctx }) {
         const item = getItemById(row.id);
         rows.push(['战利', `${item ? item.name : row.id}×${row.qty}`]);
       }
+      if (r.storyWin) {
+        rows.push(['主线推进', `${r.storyWin.chapterTitle}${r.storyWin.gained && r.storyWin.gained.length ? `（${r.storyWin.gained.join('、')}）` : ''}`]);
+      }
+      if (r.secretRealmWin) {
+        rows.push(['秘境通关', `${r.secretRealmWin.realmName}${r.secretRealmWin.gained && r.secretRealmWin.gained.length ? `（${r.secretRealmWin.gained.join('、')}）` : ''}`]);
+      }
+      if (r.caseAdvance) {
+        rows.push(['黑山案卷', r.caseAdvance.readyToClose ? '线索已齐 · 可落印结案' : (r.caseAdvance.clue || '推进1步')]);
+      }
+      if (r.missionProgress) {
+        rows.push(['宗门差事', `${r.missionProgress.progress}/${r.missionProgress.target}${r.missionProgress.completed ? ' · 可交差' : ''}`]);
+      }
+      if (r.bossCooldownDays) {
+        rows.push(['首领冷却', `${r.bossCooldownDays}天`]);
+      }
+    }
+    if (status !== 'won' && r.bossCooldownDays) {
+      rows.push(['首领冷却', `${r.bossCooldownDays}天`]);
     }
     if (kind === 'spar' && Number(r.affinityDelta) !== 0) {
       rows.push(['好感', `${r.affinityDelta >= 0 ? '+' : ''}${r.affinityDelta}`]);
@@ -512,6 +530,7 @@ export function createCombatController({ rootEl, ctx }) {
     if (!state) return false;
     clearTimer();
     const options = {
+      ...opts,
       kind: opts.kind || 'wild',
       npcId: opts.npcId || null,
       missionType: opts.missionType || null,
